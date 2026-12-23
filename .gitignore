@@ -1,0 +1,16 @@
+# Goldberg emulator dlls: third-party, fetched by the user
+steam_api64.dll
+# Screenshots and machine-specific reports
+*.png
+coop-check-report.txt
+# Python cache
+__pycache__/
+app/target/
+# Handlers the user drops in; only our own add-ons and the readme are part of the project
+handlers/*
+!handlers/*.json
+!handlers/README.md
+steam_api.dll
+dist/
+!assets/*.png
+!dev/art/*.png

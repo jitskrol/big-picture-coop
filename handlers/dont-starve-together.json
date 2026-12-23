@@ -1,0 +1,20 @@
+{
+  "steam_app": "322330",
+  "name": "Don't Starve Together",
+  "tip": "Every player: Play, then Play Offline. One player hosts a Local Only world, the others find it under Browse Games.",
+  "options": [
+    {
+      "key": "ui_scale",
+      "label": "UI size",
+      "help": "Size of the HUD and crafting menu. The game's own menu stops at 10; try 15 to 20 on a TV.",
+      "min": 0,
+      "max": 25,
+      "start": 15,
+      "ini": {
+        "file": "users/steamuser/Documents/Klei/DoNotStarveTogether/*/client.ini",
+        "section": "graphics",
+        "keys": ["HUDSize", "CraftingMenuSize"]
+      }
+    }
+  ]
+}

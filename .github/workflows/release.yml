@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Tests every push; on a tag like v0.2.0 it builds the release archive and publishes it with SHA256SUMS.
+# Built on Ubuntu 22.04 so the program also runs on systems with an older glibc than the newest.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1, pinned
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Test and build the archive
+        env:
+          SOURCE_DATE_EPOCH: "0"
+        run: dev/make-release.sh
+      - name: Check the scripts
+        run: bash -n big-picture-coop.sh install.sh uninstall.sh get-goldberg.sh && python3 -c "import ast; [ast.parse(open(f).read()) for f in ('coop-wm.py', 'steam-shortcut.py')]"
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1, pinned
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the archive
+        env:
+          SOURCE_DATE_EPOCH: "0"
+        run: dev/make-release.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS --title "Big Picture Co-Op $GITHUB_REF_NAME" --generate-notes

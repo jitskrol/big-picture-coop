@@ -1,0 +1,21 @@
+{
+  "steam_app": "892970",
+  "name": "Valheim",
+  "tip": "One player starts a world with Start Server on and Crossplay off. The others join through the Friends tab, not by typing an address. Names need a keyboard.",
+  "options": [
+    {
+      "key": "ui_scale",
+      "label": "UI size (%)",
+      "help": "The game itself stops at 115. Best fit: 150 side by side, about 120 in other layouts.",
+      "min": 100,
+      "max": 200,
+      "step": 5,
+      "start": 150,
+      "unity_float": {
+        "under": "Software\\IronGate",
+        "name": "GuiScale_h357086886",
+        "divide": 100
+      }
+    }
+  ]
+}

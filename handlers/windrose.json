@@ -1,0 +1,6 @@
+{
+  "steam_app": "3041230",
+  "name": "Windrose",
+  "copy": ["R5/ServerDescription.json"],
+  "tip": "One player: Host a game, Direct IP tab, port 7777 (an invite code does not work). The others: Connect to server, Direct IP, 127.0.0.1 and 7777, Enter after each. Every new character plays the intro alone first. Very heavy: a Steam Deck in Desktop Mode ran out of memory while the world loaded."
+}

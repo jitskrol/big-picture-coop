@@ -1,0 +1,10 @@
+[package]
+name = "big-picture-coop"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Local split-screen co-op for Windows games on Linux and the Steam Deck, using Nucleus Co-op handlers"
+
+[dependencies]
+rquickjs = "0.15.0"
+serde_json = "1.0.154"
