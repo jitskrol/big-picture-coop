@@ -17,7 +17,22 @@ Everything below happens in your home folder. Nothing here changes the real game
 | Each player's copy of the game, Proton prefix and saves | `~/.local/share/big-picture-coop/games/<game>/p1`, `p2`, ... |
 | Log of a start from Steam | `~/.local/share/big-picture-coop/launcher.log` (previous run: `launcher.log.1`) |
 | Each player's game output | `~/.local/share/big-picture-coop/games/<game>/pN/log.txt` |
-| Goldberg (gbe_fork) dlls | `~/.local/share/big-picture-coop/goldberg/` |
+| Goldberg (gbe_fork) dlls | `~/.local/share/big-picture-coop/goldberg/` (also looked for in the program folder's `goldberg/`, then the program folder itself) |
+| A handler's own extra files (dlls, mods, configs; `Game.Folder` in the handler) | `handlers/<handler>/<GUID>/` next to its `.js` file; shown on the game's page under Read more > Handler files |
+| Nucleus' own folder (`Context.NucleusFolder`, e.g. its `utils\` tools) | `~/.local/share/big-picture-coop/` |
+
+### Adding a file a handler needs
+
+Some handlers expect a file they don't ship (a dll from another download, a mod, a config file). Put it
+in the handler's own folder: `~/.local/share/big-picture-coop/handlers/<handler>/<GUID>/`, where `<GUID>`
+is the `Game.GUID` from the handler (if no such folder exists but one named after the `.js` file does, that
+one; in an unpacked `.nc` with a single subfolder, that subfolder). The game's page in the menu shows the
+exact path (Read more > Handler files), and `big-picture-coop inspect <game>` lists the files it finds
+there. A handler that asks for `Context.NucleusFolder + "\\utils\\..."` looks in
+`~/.local/share/big-picture-coop/utils/...`.
+
+Whenever the Windows files in that folder change (added, removed or replaced, by hand or by a new version
+of the handler), the program shows them and asks again before the next start.
 
 The command is `~/.local/share/big-picture-coop/app/bin/big-picture-coop` (or `app/target/release/big-picture-coop`
 when you built it yourself). Below it is written as `big-picture-coop`.

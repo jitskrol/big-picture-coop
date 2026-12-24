@@ -259,6 +259,9 @@ impl Game {
             v.push(("Notes from the handler (written for Nucleus Co-op on Windows)", d.to_string()));
         }
         v.extend(self.credit().map(|c| ("Credits", format!("{c}, from hub.splitscreen.me."))));
+        let f = self.h.files_folder();
+        let state = if f.is_dir() { "" } else { " (not there yet: make the folder)" };
+        v.push(("Handler files", format!("Files this handler needs that you add by hand go in {}{state}", f.display())));
         v
     }
 

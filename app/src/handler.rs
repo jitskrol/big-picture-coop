@@ -278,8 +278,15 @@ impl Handler {
         out
     }
 
+    /// The handler and exactly the files that were shown: a file added, removed or changed later
+    /// (by hand or by a new version of the handler) needs a new yes.
     fn approval_key(&self) -> String {
-        format!("{} {}", self.id(), self.js.display())
+        format!("{} {} files:{}", self.id(), self.js.display(), files_hash(&self.script_folder, &self.shipped_binaries()))
+    }
+
+    /// The handler's own folder of extra files (Nucleus' ScriptFolder, Game.Folder in the handler).
+    pub fn files_folder(&self) -> &Path {
+        &self.script_folder
     }
 
     /// Whether the user still has to agree to the handler's own Windows files.
@@ -323,5 +330,56 @@ impl Handler {
             return Err("cancelled".into());
         }
         self.approve()
+    }
+}
+
+/// A fingerprint of files: their names (relative to `base`) and contents (64-bit FNV-1a). It only has
+/// to notice a change; whoever can change these files can change the approvals file as well.
+fn files_hash(base: &Path, files: &[PathBuf]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut eat = |bytes: &[u8]| {
+        for b in bytes {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    let mut files: Vec<&PathBuf> = files.iter().collect();
+    files.sort();
+    for f in files {
+        let rel = f.strip_prefix(base).unwrap_or(f);
+        eat(rel.to_string_lossy().as_bytes());
+        eat(&[0]);
+        let data = std::fs::read(f).unwrap_or_default();
+        eat(&(data.len() as u64).to_le_bytes());
+        eat(&data);
+    }
+    format!("{h:016x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::files_hash;
+
+    #[test]
+    fn files_hash_notices_changes() {
+        let dir = std::env::temp_dir().join(format!("bpcoop-hash-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let a = dir.join("a.dll");
+        let b = dir.join("sub/b.dll");
+        std::fs::write(&a, b"one").unwrap();
+        let first = files_hash(&dir, &[a.clone()]);
+        assert_eq!(first, files_hash(&dir, &[a.clone()]));
+        std::fs::write(&a, b"two").unwrap();
+        let changed = files_hash(&dir, &[a.clone()]);
+        assert_ne!(first, changed);
+        std::fs::write(&b, b"").unwrap();
+        assert_ne!(changed, files_hash(&dir, &[a.clone(), b.clone()]));
+        // The same files somewhere else (the handler folder moved) keep their fingerprint.
+        let moved = std::env::temp_dir().join(format!("bpcoop-hash-test-moved-{}", std::process::id()));
+        std::fs::create_dir_all(&moved).unwrap();
+        std::fs::write(moved.join("a.dll"), b"two").unwrap();
+        assert_eq!(changed, files_hash(&moved, &[moved.join("a.dll")]));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&moved).ok();
     }
 }
