@@ -142,7 +142,7 @@ and close the other instance.
 
 ## Disclosure
 This program is provided as-is and was developed primarily as a learning experience for agentic engineering. Use entirely at your own risk. 
-The Goldberg emulator emulates Steam, so even if this program is intended to be used with legal Steam games, downloading it may be considered 
+The Goldberg emulator (not included in this repo) emulates Steam, so even if this program is intended to be used with legal Steam games, downloading it may be considered 
 a circumvention of DRM. Use only if you are aware of any possible consequences and are prepared to accept them yourself. 
 
 ## How it works
