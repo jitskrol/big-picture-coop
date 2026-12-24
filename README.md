@@ -14,7 +14,7 @@ This project is inspired by Nucleus Coop and similar projects like Party Deck [P
 which you might also want to check out. 
 
 **Status: early test version.** Tested with Don't Starve Together, Valheim, Windrose and Left 4 Dead 2 on a
-Steam Deck (Game Mode) and an X11 desktop (Zorin OS, GNOME).
+Steam Deck (Game Mode) and a Wayland and X11 desktop (Zorin OS, GNOME).
 
 ## How it works
 Like similar projects, Big Picture Co-Op uses the Goldberg emulator to emulate multiple instances of Steam that communicate via LAN. Supported games
@@ -37,10 +37,10 @@ Download `big-picture-coop-VERSION-x86_64.tar.gz` and `SHA256SUMS` from the
     cd big-picture-coop-*-x86_64
     ./install.sh
 
-Or open Dolphin, extract the package, and double-click `install.sh` (choose "Execute" or "Run"). The installer will copy the program 
-to your selected folder and adds it to Steam as a "non-Steam game" with (rudimentary) artwork. The Goldberg emulator isn't included in
-this download, but the installer can fetch it for you from [gbe_fork](https://github.com/Detanup01/gbe_fork)'s GitHub page. For security 
-the installer will check it against a fixed SHA-256 checksum. If it fails but you trust it you can download the files here  [gbe_fork release 2026_09_27](https://github.com/Detanup01/gbe_fork/releases/tag/release-2026_09_27) and place them in the folder yourself. 
+Or open the file explorer (Dolphin in SteamOS), extract the package, and double-click `install.sh` (choose "Execute" or "Run"). The installer will copy the program 
+to your selected folder, and asks to add it to Steam as a "non-Steam game" with (rudimentary) artwork. The Goldberg emulator isn't included in
+this program, but the installer can fetch it for you from [gbe_fork](https://github.com/Detanup01/gbe_fork)'s GitHub page. For security 
+the installer will check it against a fixed SHA-256 checksum. You can also do this manually from [gbe_fork release 2026_09_27](https://github.com/Detanup01/gbe_fork/releases/tag/release-2026_09_27) and copy them in the folder yourself. 
 
 ### Option 2: manual install
 
