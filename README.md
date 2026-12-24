@@ -99,6 +99,12 @@ By hand: remove the shortcut in Steam (right-click > Manage > Remove non-Steam g
 and, to delete your handlers, settings and every player's saves too (not in Steam Cloud, cannot be
 undone): `rm -rf ~/.local/share/big-picture-coop`.
 
+## Adding games
+Check [hub.splitscreen.me](https://hub.splitscreen.me) or the Handlers folder in this repo for a list of supported games. Download the handler and copy it to 
+the 'handlers' folder in your install. Read the instructions if additional files are required. These go in the /handlers/<handler-name>/<game-name> folder. 
+
+Then download the game through steam. It should now turn up when you next launch BPCO. 
+
 ## Playing
 
 Start "Big Picture Co-Op" from Steam. Pick a game, a screen layout, assign controllers, and press Play. 
