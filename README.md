@@ -2,15 +2,15 @@
 
 # Big Picture Co-Op
 Big Picture Co-Op enables certain Windows games with LAN multiplayer to run in local split screen on Linux and Steam Deck/Machine using Proton and
-the Goldberg emulator. It is intended to be used through Steams Big Picture Mode (Gaming Mode on SteamOS)
-with a controller to facilitate the worlds best form of gaming: couch co-op.
+the Goldberg emulator. It is intended to be used through Steam's Big Picture Mode (Gaming Mode on SteamOS)
+with a controller to facilitate the world's best form of gaming: couch co-op.
 
 The tool supports up to four player split screen multiplayer over two screens using a single Steam copy of the game. 
 It is technically compatible with handlers from [Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus) 
-from [hub.splitscreen.me](https://hub.splitscreen.me) that supports hundreds of games on Windows machines, though individual
+from [hub.splitscreen.me](https://hub.splitscreen.me) that support hundreds of games on Windows machines, though individual
 testing is required and adjustments may be necessary. 
 
-This project is inspired by Nucleus Coop and similar projects like Party Deck [Party Deck](https://github.com/partydeck/partydeck]
+This project is inspired by Nucleus Coop and similar projects like [PartyDeck](https://github.com/partydeck/partydeck),
 which you might also want to check out. 
 
 **Status: early test version.** Tested with Don't Starve Together, Valheim, Windrose and Left 4 Dead 2 on a
@@ -81,7 +81,7 @@ the installer will check it against a fixed SHA-256 checksum. You can also do th
      (it is empty on purpose: the title is part of the background, and Steam would otherwise print the name over it).
    - Properties: click the empty square next to the name for the icon, `icon-256.png`.
 
-6. Check the system programs from "What you need": `command -v python3 bwrap Xephyr` (on SteamOS:
+6. Check the system programs from "How it works" above: `command -v python3 bwrap Xephyr` (on SteamOS:
    `command -v python3 bwrap gamescope kwin_wayland`) should list every one.
 
 ### Update and remove
@@ -101,7 +101,7 @@ undone): `rm -rf ~/.local/share/big-picture-coop`.
 
 ## Adding games
 Check [hub.splitscreen.me](https://hub.splitscreen.me) or the Handlers folder in this repo for a list of supported games. Download the handler and copy it to 
-the 'handlers' folder in your install. Read the instructions if additional files are required. These go in the /handlers/<handler-name>/<game-name> folder. 
+`~/.local/share/big-picture-coop/handlers/` (handlers in the program folder are removed when you uninstall). Read the instructions if additional files are required. These go in `handlers/<handler-name>/<game-id>/`, where the game ID is usually the game's name; the game's page in the menu shows the exact folder (Read more > Handler files). 
 
 Then download the game through steam. It should now turn up when you next launch BPCO. 
 
@@ -110,7 +110,7 @@ Then download the game through steam. It should now turn up when you next launch
 Start "Big Picture Co-Op" from Steam. Pick a game, a screen layout, assign controllers, and press Play. 
 
 Each handler will include a short manual with tips how to load a game. Some may be specific to Windows and include
-additional steps that may or may not work on Linux. Handlers included in this tool are already verified to work. 
+additional steps that may or may not work on Linux. Games with an add-on in this repo's handlers/ folder are tested with the handler from the hub. 
 
 It may take a while for each instance to start, and it's generally best to wait for each player to be loaded in 
 before starting a server. Then, one player can host a LAN game. Once this game is loaded, other players should be able to see it. 
@@ -119,12 +119,12 @@ Each game has its own settings screen where handlers adjusted for this tool can 
 can be configured. For example, the handlers for Don't Starve Together and Valheim allow the player HUD to be scaled up further
 than normal settings allow, to compensate for the smaller screen. These settings are game-specific, however, and require tweaks to the handler.
 
-Settings also allow the controls to be adjusted. Default controls are: 
+Controls (in a game's settings you can change which buttons open the on-screen keyboard; the rest is fixed): 
 - **Both sticks pressed** (held for 0.4 s) opens Steam's on-screen keyboard for that player.
 - **Select + Start** held for 2 seconds, or **Ctrl+Q**, closes every player.
 - Keyboard and mouse: the mouse selects which screen gets the keyboard; **Ctrl+Tab** moves
   them to the next player.
-- A handler that brings its own Windows files (dlls) lists them and asks once before the first launch.
+- A handler that brings its own Windows files (dlls) lists them and asks before the first launch, and again whenever those files change.
 
 If a game does not work, see [HANDLERS.md](HANDLERS.md): how to find out why and fix it with a small
 add-on file or an edited copy of the handler. The add-ons that come with this project are in
@@ -135,7 +135,7 @@ add-on file or an edited copy of the handler. The add-ons that come with this pr
   may still work, but will require separate accounts. Instances can be given internet access via settings. 
 
 -Each game needs a handler. The talented folks at hub.splitscreen.me have created hundreds for Windows machines,
- and are still adding more. While some will work out of the box on Linux, many will not. Instructions for how to create of
+ and are still adding more. While some will work out of the box on Linux, many will not. Instructions for how to create or
  adjust handlers that can be followed by humans or AI agents are included in this repo. If you want a handler for a game
  that doesn't exist yet, support the Nucleus Coop team. Better yet, do so anyways. 
 
@@ -151,7 +151,7 @@ This program is provided as-is and was developed primarily as a learning experie
 The Goldberg emulator (not included in this repo) emulates Steam, so even if this program is intended to be used with legal Steam games, downloading it may be considered 
 a circumvention of DRM. Use only if you are aware of any possible consequences and are prepared to accept them yourself. 
 
-## How it works
+## How it works under the hood
 
 Each player gets a linked copy of the game folder (the real install is never changed), Goldberg with its
 own Steam identity, its own Proton prefix, and a sandbox (bubblewrap) that only shows that player's
