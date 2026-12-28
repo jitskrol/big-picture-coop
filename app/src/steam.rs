@@ -36,6 +36,36 @@ fn vdf_values(text: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The compatibility tool the user forced for this game in Steam (Properties > Compatibility), if any.
+/// Steam keeps this in `config/config.vdf` under `CompatToolMapping`; "0" is the default for all other
+/// titles and is not a choice for this game.
+pub fn forced_compat_tool(root: &Path, appid: &str) -> Option<String> {
+    let t = std::fs::read_to_string(root.join("config/config.vdf")).ok()?;
+    let start = t.find("\"CompatToolMapping\"")?;
+    let body = &t[start..];
+    let open = body.find('{')?;
+    let mut depth = 0;
+    let mut end = body.len();
+    for (i, c) in body[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = open + i;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let block = &body[open..end];
+    let at = block.find(&format!("\"{appid}\""))?;
+    let entry = &block[at..];
+    let entry = &entry[..entry.find('}').unwrap_or(entry.len())];
+    vdf_values(entry, "name").into_iter().next().filter(|n| !n.is_empty())
+}
+
 pub fn libraries(root: &Path) -> Vec<PathBuf> {
     let mut libs = vec![root.to_path_buf()];
     for f in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {

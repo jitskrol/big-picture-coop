@@ -348,12 +348,73 @@ pub fn locate(h: &Handler, root: &Path) -> Result<(String, PathBuf, String), Str
     let exe_name = g["ExecutableName"].as_str().ok_or("the handler has no ExecutableName")?;
     let exe_rel = if bin.is_empty() { exe_name.to_string() } else { format!("{}/{exe_name}", bin.trim_matches('/')) };
     if !orig.join(&exe_rel).is_file() {
-        return Err(format!(
-            "The Windows version of {name} is not installed. In Steam: {name} > Properties > Compatibility > force a \
-             Proton version, let it download, then try again."
-        ));
+        let what = match linux_build(&orig, &exe_rel) {
+            Some(elf) => format!(
+                "{name} is installed as its Linux version ({}), but this handler is made for Windows.",
+                elf.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            None => format!("The Windows version of {name} is not installed ({exe_rel} is missing)."),
+        };
+        return Err(format!("{what} To download the Windows version, go to {SWITCH_TO_WINDOWS}").replace("{name}", &name));
     }
     Ok((appid, orig, exe_rel))
+}
+
+const SWITCH_TO_WINDOWS: &str = "{name} > Properties > Compatibility in Steam, tick \"Force the use of a specific \
+Steam Play compatibility tool\", pick a Proton version, and let Steam download it.";
+
+fn is_elf(p: &Path) -> bool {
+    let mut b = [0u8; 4];
+    std::fs::File::open(p).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).is_ok() && b == *b"\x7fELF"
+}
+
+/// A Linux program of the game, if this install looks like the game's Linux version: an ELF file that is
+/// not a library (no ".so" in its name), in the game folder, the Windows program's folder, or one folder
+/// down from either. Libraries alone don't count: some Windows versions ship a few.
+pub fn linux_build(orig: &Path, exe_rel: &str) -> Option<PathBuf> {
+    let mut dirs = vec![orig.to_path_buf()];
+    if let Some(d) = Path::new(exe_rel).parent().filter(|d| !d.as_os_str().is_empty()) {
+        dirs.push(orig.join(d));
+    }
+    let mut look = dirs.clone();
+    for d in &dirs {
+        if let Ok(rd) = std::fs::read_dir(d) {
+            look.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+        }
+    }
+    for d in look {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let mut found: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .filter(|p| !p.file_name().map(|n| n.to_string_lossy().contains(".so")).unwrap_or(true))
+            .filter(|p| is_elf(p))
+            .collect();
+        found.sort();
+        if let Some(p) = found.into_iter().next() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// A warning when the Windows program is there but the install looks like the Linux version (as happens
+/// when Steam kept a few Windows files after switching): the game would most likely crash without a word.
+/// None when the user forced a compatibility tool for this game in Steam.
+pub fn linux_warning(h: &Handler, root: &Path) -> Option<String> {
+    let (appid, orig, exe_rel) = locate(h, root).ok()?;
+    let forced = steam::forced_compat_tool(root, &appid).filter(|t| !t.to_lowercase().contains("linuxruntime"));
+    if forced.is_some() {
+        return None;
+    }
+    let elf = linux_build(&orig, &exe_rel)?;
+    let name = h.name();
+    let file = elf.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Some(format!(
+        "It looks like you are trying to launch the Linux version of {name} ({file}) using a handler made for \
+         Windows. This will likely result in a crash. To download the Windows version, go to {SWITCH_TO_WINDOWS}"
+    ).replace("{name}", &name))
 }
 
 pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
@@ -385,6 +446,9 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
     // Game, Proton, Goldberg
     let root = steam::find_root().ok_or("Steam folder not found")?;
     let (appid, orig, exe_rel) = locate(h, &root)?;
+    if let Some(w) = linux_warning(h, &root) {
+        println!("Warning: {w}");
+    }
     let proton = match &o.proton {
         Some(p) => p.clone(),
         None => steam::default_proton(&root).ok_or("no Proton found (install one from Steam > Library > Tools)")?,
@@ -957,4 +1021,51 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
         let _ = s.wait();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("bpcoop-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn linux_build_found() {
+        let g = tmp("linux-build");
+        std::fs::create_dir_all(g.join("bin64")).unwrap();
+        std::fs::write(g.join("bin64/game.exe"), b"MZ\x90\x00").unwrap();
+        // Windows version with a few Linux libraries: not the Linux version.
+        std::fs::write(g.join("bin64/libSDL2-2.0.so.0"), b"\x7fELF....").unwrap();
+        std::fs::write(g.join("run.sh"), b"#!/bin/sh\n").unwrap();
+        assert_eq!(linux_build(&g, "bin64/game.exe"), None);
+        // A Linux program next to it, or one folder down: the Linux version.
+        std::fs::create_dir_all(g.join("bin/linux")).unwrap();
+        std::fs::write(g.join("bin/game_linux"), b"\x7fELF....").unwrap();
+        assert_eq!(linux_build(&g, "bin64/game.exe"), Some(g.join("bin/game_linux")));
+        std::fs::remove_file(g.join("bin/game_linux")).unwrap();
+        std::fs::write(g.join("Game.x86_64"), b"\x7fELF....").unwrap();
+        assert_eq!(linux_build(&g, "game.exe"), Some(g.join("Game.x86_64")));
+        std::fs::remove_dir_all(&g).unwrap();
+    }
+
+    #[test]
+    fn forced_compat_tool_read() {
+        let r = tmp("steam-root");
+        std::fs::create_dir_all(r.join("config")).unwrap();
+        std::fs::write(
+            r.join("config/config.vdf"),
+            "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"CompatToolMapping\"\n\t\t{\n\t\t\t\"0\"\n\t\t\t{\n\t\t\t\t\"name\"\t\t\"proton_experimental\"\n\t\t\t}\n\t\t\t\"322330\"\n\t\t\t{\n\t\t\t\t\"name\"\t\t\"proton_10\"\n\t\t\t\t\"config\"\t\t\"\"\n\t\t\t}\n\t\t\t\"892970\"\n\t\t\t{\n\t\t\t\t\"name\"\t\t\"\"\n\t\t\t}\n\t\t}\n\t\t\"Other\"\n\t\t{\n\t\t\t\"427520\"\n\t\t\t{\n\t\t\t\t\"name\"\t\t\"x\"\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+        assert_eq!(steam::forced_compat_tool(&r, "322330").as_deref(), Some("proton_10"));
+        assert_eq!(steam::forced_compat_tool(&r, "892970"), None); // ticked off again
+        assert_eq!(steam::forced_compat_tool(&r, "427520"), None); // outside CompatToolMapping
+        assert_eq!(steam::forced_compat_tool(&r, "105600"), None);
+        std::fs::remove_dir_all(&r).unwrap();
+    }
 }

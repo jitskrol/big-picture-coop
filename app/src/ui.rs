@@ -58,6 +58,8 @@ struct Game {
     options: Vec<(String, String, String, Vec<String>, String)>,
     /// Why it cannot be played now.
     problem: Option<String>,
+    /// Set when the install looks like the Linux version while the handler is for Windows.
+    linux: Option<String>,
     capsule: Option<PathBuf>,
     hero: Option<PathBuf>,
     logo: Option<PathBuf>,
@@ -89,6 +91,8 @@ enum Modal {
     /// Players still to get a controller, the current one first; presses of "A" being sorted out.
     Assign(Vec<usize>, Vec<(Pad, Instant)>),
     Approve,
+    /// The install looks like the game's Linux version; the warning.
+    Linux(String),
     Quit,
     Message(String, String),
     Keyboard(String, usize, usize, bool),
@@ -220,6 +224,7 @@ impl Game {
             Some(r) => launch::ready(&h, r).err(),
             None => Some("Steam was not found".into()),
         };
+        let linux = root.filter(|_| problem.is_none()).and_then(|r| launch::linux_warning(&h, r));
         let list = h.engine.eval_json("__options()").unwrap_or_default();
         let options = list
             .as_array()
@@ -237,7 +242,7 @@ impl Game {
             })
             .collect();
         let max = h.game["MaxPlayersOneMonitor"].as_u64().or(h.game["MaxPlayers"].as_u64()).unwrap_or(4) as usize;
-        Game { name: h.name(), addon: addon::load(&appid), options, problem, capsule, hero, logo, max_players: max, cfg: Config::load(&h.slug()), h }
+        Game { name: h.name(), addon: addon::load(&appid), options, problem, linux, capsule, hero, logo, max_players: max, cfg: Config::load(&h.slug()), h }
     }
 
     /// Who made the Nucleus handler.
@@ -250,6 +255,7 @@ impl Game {
     fn notes(&self) -> Vec<(&'static str, String)> {
         let mut v = vec![];
         v.extend(self.problem.clone().map(|p| ("Not ready", p)));
+        v.extend(self.linux.clone().map(|p| ("Linux version installed?", p)));
         if !crate::launch::local_network_up() {
             v.push(("Wi-Fi is off", crate::launch::NO_NETWORK.to_string()));
         }
@@ -577,6 +583,8 @@ impl Ui {
     fn act_modal(&mut self, a: Action) {
         match (self.modal.take(), a) {
             (Some(Modal::Quit), Action::Ok) => self.quit = true,
+            (Some(Modal::Linux(_)), Action::Ok) => self.start_checked(),
+            (Some(Modal::Linux(_)), Action::Back) => {}
             (Some(Modal::Approve), Action::Ok) => match self.games[self.sel].h.approve() {
                 Ok(()) => self.play(),
                 Err(e) => self.modal = Some(Modal::Message("Could not save your choice".into(), e)),
@@ -821,7 +829,17 @@ impl Ui {
         let g = &self.games[self.sel];
         if let Some(p) = &g.problem {
             self.modal = Some(Modal::Message("This game cannot start yet".into(), p.clone()));
-        } else if g.h.needs_approval() {
+        } else if let Some(w) = &g.linux {
+            self.modal = Some(Modal::Linux(w.clone()));
+        } else {
+            self.start_checked();
+        }
+    }
+
+    /// After the Linux-version warning, if there was one.
+    fn start_checked(&mut self) {
+        let g = &self.games[self.sel];
+        if g.h.needs_approval() {
             self.modal = Some(Modal::Approve);
         } else {
             self.play();
@@ -1013,7 +1031,7 @@ impl Ui {
         self.top_right();
 
         let (title, line) = match self.games.get(self.sel) {
-            Some(g) => (g.name.clone(), g.problem.clone().unwrap_or(format!("Up to {} players", g.max_players.min(4)))),
+            Some(g) => (g.name.clone(), g.problem.clone().or(g.linux.as_ref().map(|_| "Linux version installed: this handler needs the Windows version".into())).unwrap_or(format!("Up to {} players", g.max_players.min(4)))),
             None => ("Add a game".into(), "Download a handler and put it in the handlers folder".into()),
         };
         let w = self.g.w;
@@ -1329,6 +1347,11 @@ impl Ui {
                 self.footer(&[(Action::Back, "CLOSE")]);
                 self.modal = Some(Modal::Notes(top));
             }
+            Some(Modal::Linux(w)) => {
+                self.dialog("Windows version needed", &w);
+                self.footer(&[(Action::Ok, "START ANYWAY"), (Action::Back, "GO BACK")]);
+                self.modal = Some(Modal::Linux(w));
+            }
             Some(Modal::Approve) => {
                 let h = &self.games[self.sel].h;
                 let files = h.shipped_binaries();
@@ -1339,7 +1362,7 @@ impl Ui {
                 if files.len() > 8 {
                     body.push_str(&format!("    and {} more\n", files.len() - 8));
                 }
-                body.push_str("They go into the players' own copies, never into your real game. You are asked once.");
+                body.push_str("They go into the players' own copies, never into your real game. You are asked again if they change.");
                 self.dialog("Use this handler's files?", &body);
                 self.footer(&[(Action::Ok, "USE THEM AND PLAY"), (Action::Back, "CANCEL")]);
                 self.modal = Some(Modal::Approve);
