@@ -1,4 +1,5 @@
-<img width="500" height="280" alt="Screenshot from 2026-12-24 09-30-03" src="https://github.com/user-attachments/assets/cbfd6973-b8f3-45f1-a6fe-72d9959e542e" /><img width="500" height="280" alt="image" src="https://github.com/user-attachments/assets/974c26a3-2ad7-41fb-b73a-333134aaebe5" />
+<img width="640" height="360" alt="Big Picture Co-Op main screen" src="https://github.com/user-attachments/assets/cbfd6973-b8f3-45f1-a6fe-72d9959e542e" /><img width="640" height="360" alt="Big Picture Co-Op Options" src="https://github.com/user-attachments/assets/974c26a3-2ad7-41fb-b73a-333134aaebe5" /><img width="640" height="360" alt="BPCO Game 2p vertical" src="https://github.com/user-attachments/assets/97369629-5ebc-485c-89b0-608a3f28d5e2" />
+
 
 # Big Picture Co-Op
 Big Picture Co-Op enables certain Windows games with LAN multiplayer to run in local split screen on Linux and Steam Deck/Machine using Proton and
