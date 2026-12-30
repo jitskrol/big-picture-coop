@@ -80,6 +80,8 @@ api! {
     sdl SDL_SetHint(*const c_char, *const c_char) -> bool;
     sdl SDL_CreateWindow(*const c_char, c_int, c_int, u64) -> P;
     sdl SDL_DestroyWindow(P);
+    sdl SDL_SetWindowPosition(P, c_int, c_int) -> bool;
+    sdl SDL_ShowWindow(P) -> bool;
     sdl SDL_CreateRenderer(P, *const c_char) -> P;
     sdl SDL_DestroyRenderer(P);
     sdl SDL_SetRenderVSync(P, c_int) -> bool;
@@ -101,6 +103,8 @@ api! {
     sdl SDL_DestroyTexture(P);
     sdl SDL_DestroySurface(P);
     sdl SDL_PollEvent(*mut RawEvent) -> bool;
+    sdl SDL_GetClipboardText() -> *mut c_char;
+    sdl SDL_free(P);
     sdl SDL_StartTextInput(P) -> bool;
     sdl SDL_StopTextInput(P) -> bool;
     sdl SDL_ShowCursor() -> bool;

@@ -8,7 +8,6 @@ use crate::engine::Engine;
 use serde_json::Value;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub fn data_dir() -> PathBuf {
     let base = std::env::var("XDG_DATA_HOME")
@@ -169,7 +168,7 @@ pub fn install(pkg: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     // Python's zipfile, not unzip: it never creates symlinks from the package and drops ".." and
     // absolute paths, so a package cannot write outside its folder.
-    let ok = Command::new("python3")
+    let ok = crate::launch::command("python3")
         .args(["-I", "-m", "zipfile", "-e"])
         .arg(pkg)
         .arg(&dest)

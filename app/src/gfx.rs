@@ -4,7 +4,7 @@
 
 use crate::sdl::{cstr, Api, Color8, FRect, IRect, Vertex};
 use std::collections::HashMap;
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
@@ -64,7 +64,7 @@ fn font_files() -> Result<[PathBuf; 2], String> {
                 return Some(p);
             }
         }
-        let o = std::process::Command::new("fc-match").args(["-f", "%{file}", &format!("sans:style={style}")]).output().ok()?;
+        let o = crate::launch::command("fc-match").args(["-f", "%{file}", &format!("sans:style={style}")]).output().ok()?;
         let p = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
         p.is_file().then_some(p)
     };
@@ -76,6 +76,43 @@ fn font_files() -> Result<[PathBuf; 2], String> {
 impl Gfx {
     /// `size`: a window of this size instead of the full screen; `hidden`: not shown (tests).
     pub fn new(api: Api, size: Option<(i32, i32)>, hidden: bool) -> Result<Gfx, String> {
+        let mut g = Self::init(api)?;
+        g.open(size, hidden)?;
+        Ok(g)
+    }
+
+    /// A window (x, y, width, height) on an X11 desktop that stays above everything, also full
+    /// screen games, and never takes the keyboard.
+    pub fn above(api: Api, r: (i32, i32, i32, i32)) -> Result<Gfx, String> {
+        for (k, v) in [("SDL_VIDEO_DRIVER", "x11"), ("SDL_X11_FORCE_OVERRIDE_REDIRECT", "1")] {
+            unsafe { (api.SDL_SetHint)(cstr(k).as_ptr(), cstr(v).as_ptr()) };
+        }
+        let mut g = Self::init(api)?;
+        g.window("Big Picture Co-Op keyboard", (r.2, r.3), 0x8000_0018)?; // no focus, no border, hidden
+        g.place(r.0, r.1);
+        unsafe { (g.api.SDL_ShowWindow)(g.win) };
+        Ok(g)
+    }
+
+    /// Moves the window.
+    pub fn place(&self, x: i32, y: i32) {
+        unsafe { (self.api.SDL_SetWindowPosition)(self.win, x, y) };
+    }
+
+    /// The text on the desktop's clipboard.
+    pub fn clipboard(&self) -> String {
+        unsafe {
+            let p = (self.api.SDL_GetClipboardText)();
+            if p.is_null() {
+                return String::new();
+            }
+            let t = CStr::from_ptr(p).to_string_lossy().into_owned();
+            (self.api.SDL_free)(p as P);
+            t
+        }
+    }
+
+    fn init(api: Api) -> Result<Gfx, String> {
         let font_files = font_files()?;
         unsafe {
             for (k, v) in [
@@ -88,19 +125,20 @@ impl Gfx {
                 return Err(format!("could not open a window: {}", api.error()));
             }
         }
-        let mut g = Gfx {
+        Ok(Gfx {
             api, win: null_mut(), ren: null_mut(), w: 1920.0, h: 1080.0, s: 1.0, mouse: 1.0,
             fonts: HashMap::new(), font_files, texts: HashMap::new(), images: HashMap::new(),
-        };
-        g.open(size, hidden)?;
-        Ok(g)
+        })
     }
 
     pub fn open(&mut self, size: Option<(i32, i32)>, hidden: bool) -> Result<(), String> {
-        let (w, h) = size.unwrap_or((1920, 1080));
         let flags = if hidden { 0x8 } else if size.is_some() { 0x20 } else { 0x1 }; // hidden, resizable, full screen
+        self.window("Big Picture Co-Op", size.unwrap_or((1920, 1080)), flags)
+    }
+
+    fn window(&mut self, title: &str, (w, h): (i32, i32), flags: u64) -> Result<(), String> {
         unsafe {
-            self.win = (self.api.SDL_CreateWindow)(cstr("Big Picture Co-Op").as_ptr(), w, h, flags);
+            self.win = (self.api.SDL_CreateWindow)(cstr(title).as_ptr(), w, h, flags);
             if self.win.is_null() {
                 return Err(format!("could not open a window: {}", self.api.error()));
             }
@@ -237,7 +275,12 @@ impl Gfx {
 
     /// A triangle pointing right (dir 1) or left (dir -1).
     pub fn arrow(&self, cx: f32, cy: f32, size: f32, dir: f32, c: Color) {
-        let p = |x: f32, y: f32| Vertex { pos: [(cx + x * size * dir) * self.s, (cy + y * size) * self.s], color: c, tex: [0.0; 2] };
+        self.triangle(cx, cy, size, (dir, 0.0), c);
+    }
+
+    /// A triangle pointing in a direction.
+    pub fn triangle(&self, cx: f32, cy: f32, size: f32, (dx, dy): (f32, f32), c: Color) {
+        let p = |x: f32, y: f32| Vertex { pos: [(cx + (x * dx - y * dy) * size) * self.s, (cy + (x * dy + y * dx) * size) * self.s], color: c, tex: [0.0; 2] };
         self.mesh(null_mut(), &[p(-0.45, -0.6), p(0.6, 0.0), p(-0.45, 0.6)], &[0, 1, 2]);
     }
 

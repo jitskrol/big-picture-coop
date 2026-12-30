@@ -64,6 +64,16 @@ pub fn list() -> Vec<Pad> {
     out
 }
 
+/// The controllers to name on screen. Steam makes a virtual copy of every controller, so those only
+/// count when there are more of them than real ones: controllers of the device that Steam Remote Play
+/// streams to exist here as a virtual one only.
+pub fn found(all: &[Pad]) -> Vec<&Pad> {
+    let (copies, mut out): (Vec<&Pad>, Vec<&Pad>) = all.iter().partition(|p| p.steam_virtual && !p.deck_controls);
+    let real = out.iter().filter(|p| !p.steam_virtual).count();
+    out.extend(copies.into_iter().skip(real));
+    out
+}
+
 /// A Valve device (Steam Deck, Steam Controller): the hid-steam kernel driver owns it.
 pub fn is_valve(event: &str) -> bool {
     std::fs::read_to_string(format!("/sys/class/input/{event}/device/id/vendor"))
@@ -161,4 +171,27 @@ fn automatic(all: &[Pad], players: usize) -> Vec<Pad> {
     let mut out = virt;
     out.sort_by_key(|v| v.deck_controls);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pad(event: &str, steam_virtual: bool, deck_controls: bool) -> Pad {
+        Pad { event: event.into(), js: String::new(), name: event.into(), steam_virtual, deck_controls }
+    }
+
+    fn names(all: &[Pad]) -> Vec<String> {
+        found(all).iter().map(|p| p.event.clone()).collect()
+    }
+
+    #[test]
+    fn streamed_controllers_are_found() {
+        let (real, copy, streamed, deck) = (pad("real", false, false), pad("copy", true, false), pad("streamed", true, false), pad("deck", true, true));
+        assert_eq!(names(&[real.clone(), copy.clone()]), ["real"]); // Steam's copy is not another one
+        assert_eq!(names(&[streamed.clone()]), ["streamed"]);
+        assert_eq!(names(&[real.clone(), copy, streamed]), ["real", "streamed"]);
+        assert_eq!(names(&[deck.clone(), real]), ["deck", "real"]);
+        assert!(names(&[]).is_empty());
+    }
 }

@@ -8,6 +8,7 @@ use crate::handler::{data_dir, Handler};
 use crate::addon;
 use crate::instance;
 use crate::layout;
+use crate::osk::{Place, Room};
 use crate::pads::{self, Pad};
 use crate::steam;
 use crate::vpad;
@@ -36,8 +37,10 @@ pub struct Opts {
     pub set: Vec<(String, String)>,
     /// Extra launch arguments for the game.
     pub args: String,
-    /// Buttons for Steam's on-screen keyboard (vpad::KEYBOARD_BUTTONS).
+    /// Buttons for the on-screen keyboard (vpad::KEYBOARD_BUTTONS).
     pub keyboard: Option<(u16, u16)>,
+    /// Where our own keyboard appears.
+    pub keyboard_place: Place,
 }
 
 /// What each player's game sees as its screen.
@@ -78,6 +81,51 @@ pub const SIGHUP: i32 = 1;
 pub const SIGINT: i32 = 2;
 const SIGKILL: i32 = 9;
 pub const SIGTERM: i32 = 15;
+
+/// A program to start, without the Steam overlay and Steam's idea of which game this is: only the
+/// menu's own window has those (big-picture-coop.sh), which Remote Play needs to show it.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut c = Command::new(program);
+    for v in ["LD_PRELOAD", "SteamAppId", "SteamGameId"] {
+        c.env_remove(v);
+    }
+    c
+}
+
+/// Steam's number for a non-Steam entry, from the SteamGameId it starts that entry with. None for a
+/// normal game's id, which has nothing in the upper half.
+fn shortcut_app_id(game_id: &str) -> Option<u64> {
+    game_id.parse::<u64>().ok().map(|id| id >> 32).filter(|&id| id != 0)
+}
+
+/// Keeps Steam on the menu's controller layout until this is dropped. Steam picks the layout of the
+/// window in front. It doesn't know the players' windows, so it would use its Desktop layout, where
+/// every controller (all of them while streaming with Remote Play) moves the mouse.
+pub struct PadLayout(std::process::Child);
+
+impl PadLayout {
+    /// None if Steam didn't start us on a desktop (big-picture-coop.sh drops SteamGameId in Game Mode).
+    pub fn keep() -> Option<Self> {
+        let id = shortcut_app_id(&std::env::var("SteamGameId").ok()?)?;
+        println!("Steam keeps the controller layout of this menu ({id}) during the game");
+        Self::ask(id).map(Self)
+    }
+
+    fn ask(id: u64) -> Option<std::process::Child> {
+        let url = format!("steam://forceinputappid/{id}");
+        let r = command("steam").args(["-ifrunning", &url]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        r.map_err(|e| println!("Controller layout: cannot run steam: {e}")).ok()
+    }
+}
+
+impl Drop for PadLayout {
+    fn drop(&mut self) {
+        self.0.wait().ok(); // the requests must arrive in order
+        if let Some(mut c) = Self::ask(0) {
+            std::thread::spawn(move || c.wait());
+        }
+    }
+}
 
 /// Steam's Game Mode (a gamescope session, e.g. a Steam Deck) shows one window at a time.
 pub fn in_gamemode() -> bool {
@@ -136,7 +184,7 @@ pub fn run_nested(args: &[String], dry_run: bool) -> Result<(), String> {
     if dry_run {
         println!("  dbus-run-session {}", kwin.join(" "));
     }
-    let mut c = Command::new("dbus-run-session");
+    let mut c = command("dbus-run-session");
     c.args(&kwin).env("XDG_CONFIG_HOME", &conf);
     // Game Mode exports the Gamescope WSI Vulkan layer for the outer gamescope. Our windows live
     // on the nested KWin (and each player's own gamescope), so that layer must stay out:
@@ -332,6 +380,8 @@ struct PlayerPlan {
     n: usize, // 1-based
     dir: PathBuf,
     rect: (u32, u32, u32, u32),
+    /// Where the on-screen keyboard goes.
+    keyboard: Room,
     pad: Option<Pad>,
     exe: PathBuf,
     args: Vec<String>,
@@ -496,7 +546,8 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
     if lay.players() != o.players {
         return Err(format!("layout {} is for {} players", lay.id, lay.players()));
     }
-    let rects = lay.rects(&layout::monitors(tools.as_deref()))?;
+    let monitors = layout::monitors(tools.as_deref());
+    let rects = lay.rects(&monitors)?;
     let sizes: Vec<String> = rects.iter().map(|((x, y, w, h), _)| format!("{w}x{h}+{x}+{y}")).collect();
     println!("Layout {}: {}{}", lay.id, sizes.join(" "), match screen {
         Screen::Gamescope => ", each in its own gamescope",
@@ -653,7 +704,7 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
                 let log = std::fs::File::create(pdir.join("setup-log.txt")).map_err(|e| e.to_string())?;
                 print!("  importing registry settings into the Proton prefix... ");
                 std::io::Write::flush(&mut std::io::stdout()).ok();
-                let st = Command::new(proton.join("proton"))
+                let st = command(proton.join("proton"))
                     .args(["run", "regedit", "/S", &winpath])
                     .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", &root)
                     .env("STEAM_COMPAT_DATA_PATH", pdir.join("pfx"))
@@ -685,7 +736,7 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
         }
         args.extend(extra);
         args.extend(split_args(&o.args));
-        plans.push(PlayerPlan { n, dir: pdir, rect: rects[i].0, pad: chosen[i].clone(), exe, args, dll_overrides: overrides });
+        plans.push(PlayerPlan { n, dir: pdir, rect: rects[i].0, keyboard: Room::new(o.keyboard_place, i, &rects, &monitors), pad: chosen[i].clone(), exe, args, dll_overrides: overrides });
     }
 
     // What the handler asked for, and what big-picture-coop did with it.
@@ -720,7 +771,7 @@ fn start_xephyr(p: &PlayerPlan) -> Result<(Child, String), String> {
     };
     let n = (20..100).find(|&n| !in_use(n)).ok_or("no free X display number")?;
     let log = std::fs::File::create(p.dir.join("xephyr-log.txt")).map_err(|e| e.to_string())?;
-    let child = Command::new("Xephyr")
+    let child = command("Xephyr")
         .arg(format!(":{n}"))
         .args(["-screen", &format!("{}x{}", p.rect.2, p.rect.3 + SCREEN_SPARE)])
         .args(["-title", &format!("big-picture-coop player {}", p.n), "-glamor", "-nolisten", "tcp", "-no-host-grab"])
@@ -755,7 +806,7 @@ fn start_xephyr(p: &PlayerPlan) -> Result<(Child, String), String> {
 /// Stop every Wine process of the players' prefixes (also leftovers of an earlier run).
 fn stop_wine(proton: &Path, plans: &[PlayerPlan]) {
     for p in plans {
-        let _ = Command::new(proton.join("files/bin/wineserver"))
+        let _ = command(proton.join("files/bin/wineserver"))
             .arg("-k")
             .env("WINEPREFIX", p.dir.join("pfx/pfx"))
             .stderr(Stdio::null())
@@ -796,15 +847,17 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
         signal(SIGHUP, on_signal);
     }
     // What each player's game sees: a virtual controller that stays when the real one drops out.
+    let own_screens = vpad::Screens::default();
     let virt = if o.dry_run { vec![None; plans.len()] } else { {
-        let keyboard = vpad::Keyboard { buttons: o.keyboard, players_file: players_file.clone(), open: Default::default() };
+        let keyboard = vpad::Keyboard { buttons: o.keyboard, players_file: players_file.clone(), open: Default::default(),
+                                        screens: own_screens.clone() };
         vpad::start(&plans.iter().map(|p| (p.n, p.pad.clone())).collect::<Vec<_>>(), keyboard)
     } };
     let shown: Vec<Option<&Pad>> = plans.iter().zip(&virt).map(|(p, v)| v.as_ref().or(p.pad.as_ref())).collect();
     let mut wm: Option<Child> = None;
     if !o.dry_run && std::env::var("DISPLAY").is_ok() {
         if let Some(t) = tools {
-            let mut c = Command::new("python3");
+            let mut c = command("python3");
             c.arg("-I").arg(t.join("coop-wm.py")).arg("--script-pid").arg(std::process::id().to_string());
             c.arg("--players-file").arg(&players_file);
             for (p, pad) in plans.iter().zip(&shown) {
@@ -868,9 +921,13 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
         }
         game.extend(p.args.iter().cloned());
 
+        // The on-screen keyboard types on the player's gamescope: its first program writes down
+        // which X screen that is.
+        let display_file = p.dir.join("x-display.txt");
         let (prog, mut argv): (String, Vec<String>) = if screen == Screen::Gamescope {
             let (w, h) = (p.rect.2.to_string(), p.rect.3.to_string());
-            let mut a: Vec<String> = ["--backend", "sdl", "-W", &w, "-H", &h, "-w", &w, "-h", &h, "--", "bwrap"]
+            let mut a: Vec<String> = ["--backend", "sdl", "-W", &w, "-H", &h, "-w", &w, "-h", &h, "--", "sh", "-c",
+                                      "echo \"$DISPLAY\" > \"$0\"; exec \"$@\"", &display_file.to_string_lossy(), "bwrap"]
                 .iter().map(|s| s.to_string()).collect();
             a.extend(b);
             ("gamescope".into(), a)
@@ -879,7 +936,7 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
         };
         argv.extend(game);
 
-        let mut c = Command::new(&prog);
+        let mut c = command(&prog);
         c.args(&argv)
             .env("COOP_PLAYER", p.n.to_string())
             .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", root)
@@ -888,6 +945,13 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
             .env("SteamGameId", appid);
         if screen == Screen::Gamescope {
             c.env("SDL_VIDEODRIVER", "x11");
+        }
+        if offline && !o.inner {
+            // Proton tells Steam which game this is. Steam then sees a second game next to the menu, and
+            // while streaming (Remote Play) waits for that game's window: a black picture. With Goldberg
+            // the game does not need Steam, so Proton gets an address where no Steam answers, as when
+            // Steam is closed. Not on SteamOS (inner), where this has not been tried.
+            c.env("Steam3Master", "127.0.0.1:1024");
         }
         if !p.dll_overrides.is_empty() {
             let mut v: Vec<String> = p.dll_overrides.iter().map(|d| format!("{d}=n,b")).collect();
@@ -927,10 +991,26 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
         if screen == Screen::Xephyr {
             let (server, display) = start_xephyr(p)?;
             own_display = display.clone();
+            own_screens.lock().unwrap().insert(p.n, (display.clone(), p.keyboard));
             servers.push(server);
             c.env("DISPLAY", &display);
             c.env_remove("WAYLAND_DISPLAY");
             println!("  own X screen {display} ({}x{})", p.rect.2, p.rect.3 + SCREEN_SPARE);
+        } else if screen == Screen::Gamescope {
+            std::fs::remove_file(&display_file).ok(); // of the last time
+            let (screens, n, room) = (own_screens.clone(), p.n, p.keyboard);
+            std::thread::spawn(move || {
+                while !STOP.load(Ordering::SeqCst) {
+                    if let Some(d) = std::fs::read_to_string(&display_file).ok().filter(|t| t.ends_with('\n')) {
+                        println!("Player {n}: own X screen {} (gamescope)", d.trim());
+                        screens.lock().unwrap().insert(n, (d.trim().to_string(), room));
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            });
+        } else if let Ok(d) = std::env::var("DISPLAY") {
+            own_screens.lock().unwrap().insert(p.n, (d, p.keyboard));
         }
         let log = std::fs::File::create(p.dir.join("log.txt")).map_err(|e| e.to_string())?;
         // When memory runs out, Linux stops the program with the highest score. Raise the
@@ -1026,6 +1106,13 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_id_of_a_non_steam_entry() {
+        assert_eq!(shortcut_app_id("12952465082264059904"), Some(3015730782));
+        assert_eq!(shortcut_app_id("322330"), None);
+        assert_eq!(shortcut_app_id(""), None);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("bpcoop-test-{}-{name}", std::process::id()));

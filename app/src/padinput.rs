@@ -32,10 +32,22 @@ unsafe extern "C" {
 struct Dev {
     pad: Pad,
     file: File,
+    presses: Presses,
+}
+
+/// Turns a controller's events into presses.
+pub struct Presses {
     /// Left stick x and y: middle and half range.
     stick: [(f32, f32); 2],
     stick_at: [i8; 2],
     held: Option<(Action, Instant)>,
+}
+
+/// For a virtual controller (vpad.rs).
+impl Default for Presses {
+    fn default() -> Self {
+        Presses { stick: [(0.0, 32767.0); 2], stick_at: [0, 0], held: None }
+    }
 }
 
 #[derive(Default)]
@@ -85,7 +97,7 @@ impl PadInput {
                 let (lo, hi) = if ok && abs[2] > abs[1] { (abs[1] as f32, abs[2] as f32) } else { (-32768.0, 32767.0) };
                 ((lo + hi) / 2.0, (hi - lo) / 2.0)
             });
-            self.devs.push(Dev { pad, file, stick, stick_at: [0, 0], held: None });
+            self.devs.push(Dev { pad, file, presses: Presses { stick, ..Default::default() } });
         }
         // Same order as the kernel's list.
         self.devs.sort_by_key(|d| d.pad.event.trim_start_matches("event").parse::<u32>().unwrap_or(0));
@@ -108,23 +120,13 @@ impl PadInput {
                     let kind = u16::from_ne_bytes([ev[16], ev[17]]);
                     let code = u16::from_ne_bytes([ev[18], ev[19]]);
                     let value = i32::from_ne_bytes([ev[20], ev[21], ev[22], ev[23]]);
-                    if let Some((action, down)) = d.decode(kind, code, value) {
-                        match down {
-                            true => {
-                                d.held = matches!(action, Action::Up | Action::Down | Action::Left | Action::Right)
-                                    .then(|| (action, Instant::now() + Duration::from_millis(400)));
-                                out.push((action, d.pad.clone()));
-                            }
-                            false => d.held = None,
-                        }
+                    if let Some(action) = d.presses.event(kind, code, value) {
+                        out.push((action, d.pad.clone()));
                     }
                 }
             }
-            if let Some((action, next)) = d.held {
-                if Instant::now() >= next {
-                    d.held = Some((action, Instant::now() + Duration::from_millis(110)));
-                    out.push((action, d.pad.clone()));
-                }
+            if let Some(action) = d.presses.repeat() {
+                out.push((action, d.pad.clone()));
             }
             true
         });
@@ -132,7 +134,7 @@ impl PadInput {
     }
 }
 
-impl Dev {
+impl Presses {
     fn decode(&mut self, kind: u16, code: u16, value: i32) -> Option<(Action, bool)> {
         match (kind, code) {
             (1, _) if value < 2 => {
@@ -163,6 +165,20 @@ impl Dev {
             }
             _ => None,
         }
+    }
+
+    /// The press in an event, if any; a direction then repeats (see `repeat`) until it is let go.
+    pub fn event(&mut self, kind: u16, code: u16, value: i32) -> Option<Action> {
+        let (action, down) = self.decode(kind, code, value)?;
+        let direction = matches!(action, Action::Up | Action::Down | Action::Left | Action::Right);
+        self.held = (down && direction).then(|| (action, Instant::now() + Duration::from_millis(400)));
+        down.then_some(action)
+    }
+
+    pub fn repeat(&mut self) -> Option<Action> {
+        let (action, _) = self.held.filter(|h| Instant::now() >= h.1)?;
+        self.held = Some((action, Instant::now() + Duration::from_millis(110)));
+        Some(action)
     }
 }
 

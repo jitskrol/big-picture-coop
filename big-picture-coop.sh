@@ -25,10 +25,15 @@ echo "XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-} DISPLAY=${DISPLAY:-} WAYLAND_
 # The players are started through Proton by big-picture-coop, which sets what they need.
 echo "LD_PRELOAD=${LD_PRELOAD:-}"
 export COOP_STEAM_LD_PRELOAD="${LD_PRELOAD:-}"
-unset LD_PRELOAD
-unset SteamAppId SteamGameId STEAM_COMPAT_DATA_PATH STEAM_COMPAT_APP_ID
-
 [ $# -eq 0 ] && set -- ui
+# The menu on a desktop keeps the overlay: without it Steam does not notice the menu's window, and
+# Remote Play waits for it on a black screen. The program takes these variables away from everything
+# it starts, so the players still get no overlay.
+if [ "$1" != ui ] || [ "${XDG_CURRENT_DESKTOP:-}" = gamescope ] || [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
+  unset LD_PRELOAD SteamAppId SteamGameId
+fi
+unset STEAM_COMPAT_DATA_PATH STEAM_COMPAT_APP_ID
+
 for b in "$HERE/bin/big-picture-coop" "$HERE/app/target/release/big-picture-coop" "$HERE/app/target/debug/big-picture-coop"; do
   [ -x "$b" ] && exec "$b" "$@"
 done

@@ -2,7 +2,6 @@
 //! Screen layouts: which part of which monitor each player gets.
 
 use std::path::Path;
-use std::process::Command;
 
 /// x, y, width, height
 pub type Rect = (u32, u32, u32, u32);
@@ -84,7 +83,7 @@ pub fn monitors(tools: Option<&Path>) -> Vec<Rect> {
     if let Ok(s) = std::env::var("BPCOOP_MONITORS") {
         out = s.split(';').filter_map(|m| parse(m, ',')).collect();
     } else if let (Some(t), Ok(_)) = (tools, std::env::var("DISPLAY")) {
-        if let Ok(o) = Command::new("python3").arg("-I").arg(t.join("coop-wm.py")).arg("--print-monitors").output() {
+        if let Ok(o) = crate::launch::command("python3").arg("-I").arg(t.join("coop-wm.py")).arg("--print-monitors").output() {
             out = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| parse(l, ' ')).collect();
         }
     }

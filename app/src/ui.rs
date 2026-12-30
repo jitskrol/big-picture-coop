@@ -12,12 +12,13 @@ use crate::padinput::{Action, Once, PadInput};
 use crate::pads::{self, Pad};
 use crate::sdl::{Api, Event, FRect};
 use crate::steam;
+use crate::osk;
 use crate::vpad::KEYBOARD_BUTTONS;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -48,6 +49,8 @@ struct Config {
     online: bool,
     /// Buttons for the on-screen keyboard; empty is the default.
     keyboard: String,
+    /// Where that keyboard appears (osk::PLACES); empty is the default.
+    keyboard_place: String,
 }
 
 struct Game {
@@ -95,18 +98,16 @@ enum Modal {
     Linux(String),
     Quit,
     Message(String, String),
-    Keyboard(String, usize, usize, bool),
+    Keyboard(String, osk::Board),
     /// Everything there is to know about a game; the first line on view.
     Notes(usize),
 }
-
-const KEYS: [&str; 5] = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm_./", "+=:,;\"'\\@%"];
-const KEYS_LAST: [&str; 4] = ["Shift", "Space", "Delete", "Done"];
 
 enum Row {
     Addon(usize),
     Nucleus(usize),
     Keyboard,
+    KeyboardPlace,
     Online,
     Proton,
     Args,
@@ -181,6 +182,10 @@ fn keyboard_choice(id: &str) -> usize {
     KEYBOARD_BUTTONS.iter().position(|k| k.0 == id).unwrap_or(0)
 }
 
+fn place_choice(id: &str) -> usize {
+    osk::PLACES.iter().position(|p| p.0 == id).unwrap_or(0)
+}
+
 fn settings_file() -> PathBuf {
     data_dir().join("settings.json")
 }
@@ -195,7 +200,7 @@ impl Config {
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         let m = |k: &str| v[k].as_object().cloned().unwrap_or_default();
         Config { layout: s("layout"), set: m("set"), options: m("options"), args: s("args"), proton: s("proton"), online: v["online"].as_bool().unwrap_or(false),
-                 keyboard: s("keyboard") }
+                 keyboard: s("keyboard"), keyboard_place: s("keyboard_place") }
     }
 
     fn save(&self, slug: &str) {
@@ -204,7 +209,7 @@ impl Config {
             all = json!({});
         }
         all["games"][slug] = json!({"layout": self.layout, "set": self.set, "options": self.options, "args": self.args,
-            "proton": self.proton, "online": self.online, "keyboard": self.keyboard});
+            "proton": self.proton, "online": self.online, "keyboard": self.keyboard, "keyboard_place": self.keyboard_place});
         std::fs::create_dir_all(data_dir()).ok();
         if let Err(e) = std::fs::write(settings_file(), serde_json::to_string_pretty(&all).unwrap_or_default()) {
             println!("settings not saved: {e}");
@@ -274,7 +279,7 @@ impl Game {
     fn rows(&self) -> Vec<Row> {
         let mut r: Vec<Row> = (0..self.addon.options.len()).map(Row::Addon).collect();
         r.extend((0..self.options.len()).map(Row::Nucleus));
-        r.extend([Row::Keyboard, Row::Args, Row::Online, Row::Proton]);
+        r.extend([Row::Keyboard, Row::KeyboardPlace, Row::Args, Row::Online, Row::Proton]);
         r
     }
 }
@@ -414,8 +419,7 @@ impl Ui {
                         }
                         8 => Action::Back,
                         13 | 0x4000_0058 if self.typing() => {
-                            self.focus(Hit::Key(5, 3)); // Done
-                            self.keyboard_press();
+                            self.keyboard_done();
                             continue;
                         }
                         13 | 0x4000_0058 => Action::Ok,
@@ -554,8 +558,8 @@ impl Ui {
             Hit::Page(r, c) => self.at = (r, c),
             Hit::Opt(i) | Hit::Step(i, _) => self.opt = i,
             Hit::Key(r, c) => {
-                if let Some(Modal::Keyboard(_, kr, kc, _)) = &mut self.modal {
-                    (*kr, *kc) = (r, c);
+                if let Some(Modal::Keyboard(_, b)) = &mut self.modal {
+                    b.select(r, c);
                 }
             }
             Hit::Do(_) => {}
@@ -589,8 +593,8 @@ impl Ui {
                 Ok(()) => self.play(),
                 Err(e) => self.modal = Some(Modal::Message("Could not save your choice".into(), e)),
             },
-            (Some(Modal::Keyboard(t, r, c, shift)), a) => {
-                self.modal = Some(Modal::Keyboard(t, r, c, shift));
+            (Some(Modal::Keyboard(t, b)), a) => {
+                self.modal = Some(Modal::Keyboard(t, b));
                 self.act_keyboard(a);
             }
             (Some(Modal::Quit | Modal::Approve | Modal::Assign(..)), Action::Back) => {}
@@ -608,16 +612,9 @@ impl Ui {
     }
 
     fn act_keyboard(&mut self, a: Action) {
-        let Some(Modal::Keyboard(t, r, c, _)) = &mut self.modal else { return };
-        let cols = |r: usize| if r < KEYS.len() { 10 } else { KEYS_LAST.len() };
+        let Some(Modal::Keyboard(t, b)) = &mut self.modal else { return };
         match a {
-            Action::Up | Action::Down => {
-                let was = cols(*r);
-                *r = (*r + if a == Action::Up { KEYS.len() } else { 1 }) % (KEYS.len() + 1);
-                *c = *c * cols(*r) / was;
-            }
-            Action::Left => *c = (*c + cols(*r) - 1) % cols(*r),
-            Action::Right => *c = (*c + 1) % cols(*r),
+            Action::Up | Action::Down | Action::Left | Action::Right => b.step(a),
             Action::X => {
                 t.pop();
             }
@@ -631,23 +628,21 @@ impl Ui {
     }
 
     fn keyboard_press(&mut self) {
-        let Some(Modal::Keyboard(t, r, c, shift)) = &mut self.modal else { return };
-        match (*r, *c) {
-            (5, 0) => *shift = !*shift,
-            (5, 1) => t.push(' '),
-            (5, 2) => {
+        let Some(Modal::Keyboard(t, b)) = &mut self.modal else { return };
+        match b.press() {
+            osk::Press::Type(osk::BACKSPACE) => {
                 t.pop();
             }
-            (5, _) => {
-                let t = t.trim().to_string();
-                self.g.typing(false);
-                self.modal = None;
-                self.games[self.sel].cfg.args = t; // saved with A (Confirm) on the options screen
-            }
-            (r, c) => {
-                let k = KEYS[r].chars().nth(c).unwrap_or(' ');
-                t.push(if *shift { k.to_ascii_uppercase() } else { k });
-            }
+            osk::Press::Type(osk::ENTER) | osk::Press::Done => self.keyboard_done(),
+            osk::Press::Type(c) => t.extend(char::from_u32(c).filter(|c| c.is_ascii())), // not Tab
+            _ => {}
+        }
+    }
+
+    fn keyboard_done(&mut self) {
+        if let Some(Modal::Keyboard(t, _)) = self.modal.take() {
+            self.g.typing(false);
+            self.games[self.sel].cfg.args = t.trim().to_string(); // saved with A (Confirm) on the options screen
         }
     }
 
@@ -770,7 +765,7 @@ impl Ui {
                 g.cfg = Config { layout: g.cfg.layout.clone(), ..Config::default() };
             }
             Action::Y if matches!(rows[self.opt], Row::Args) => {
-                self.modal = Some(Modal::Keyboard(self.games[self.sel].cfg.args.clone(), 1, 0, false));
+                self.modal = Some(Modal::Keyboard(self.games[self.sel].cfg.args.clone(), osk::Board::new(true)));
                 self.g.typing(true);
             }
             Action::Left | Action::Right => {
@@ -810,6 +805,10 @@ impl Ui {
                         let i = keyboard_choice(&g.cfg.keyboard) as i64 + step;
                         let i = i.clamp(0, n - 1);
                         g.cfg.keyboard = KEYBOARD_BUTTONS[i as usize].0.into();
+                    }
+                    Row::KeyboardPlace => {
+                        let i = place_choice(&g.cfg.keyboard_place) as i64 + step;
+                        g.cfg.keyboard_place = osk::PLACES[i.clamp(0, osk::PLACES.len() as i64 - 1) as usize].0.into();
                     }
                     Row::Online => g.cfg.online = step > 0,
                     Row::Proton => {
@@ -864,6 +863,9 @@ impl Ui {
         if !g.cfg.keyboard.is_empty() {
             v.extend(["--keyboard-button".into(), KEYBOARD_BUTTONS[keyboard_choice(&g.cfg.keyboard)].0.into()]);
         }
+        if !g.cfg.keyboard_place.is_empty() {
+            v.extend(["--keyboard-place".into(), osk::PLACES[place_choice(&g.cfg.keyboard_place)].0.into()]);
+        }
         if g.cfg.online {
             v.push("--online".into());
         }
@@ -884,7 +886,8 @@ impl Ui {
 
     fn play_and_wait(&mut self, args: &[String]) -> Result<(), String> {
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut child = Command::new(me).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+        let mut child = crate::launch::command(me).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+        let mut pad_layout = launch::PadLayout::keep();
         let (tx, rx) = std::sync::mpsc::channel();
         let outputs: [Option<Box<dyn std::io::Read + Send>>; 2] =
             [child.stdout.take().map(|o| Box::new(o) as _), child.stderr.take().map(|o| Box::new(o) as _)];
@@ -917,6 +920,7 @@ impl Ui {
             if launch::STOP.load(Ordering::SeqCst) && !told {
                 unsafe { launch::kill(child.id() as i32, launch::SIGTERM) };
                 told = true;
+                pad_layout = None; // Steam may not give us long
             }
             if open {
                 while self.g.api.poll().is_some() {}
@@ -924,6 +928,7 @@ impl Ui {
             }
             std::thread::sleep(Duration::from_millis(if open { 15 } else { 200 }));
         };
+        drop(pad_layout);
         std::thread::sleep(Duration::from_millis(100)); // the last lines
         for l in rx.try_iter() {
             if let Some(e) = l.strip_prefix("Error: ") {
@@ -1256,8 +1261,16 @@ impl Ui {
                     let (key, label, help, _, default) = &g.options[*k];
                     (label.clone(), help.clone(), g.cfg.options.get(key).map(plain).unwrap_or(default.clone()))
                 }
-                Row::Keyboard => ("On-screen keyboard".into(), "Hold 0.4 seconds to open or close Steam's keyboard for that player.".into(),
+                Row::Keyboard => ("On-screen keyboard".into(), "Hold 0.4 seconds to open or close the keyboard for that player.".into(),
                                   KEYBOARD_BUTTONS[keyboard_choice(&g.cfg.keyboard)].1.into()),
+                Row::KeyboardPlace => {
+                    let p = osk::PLACES[place_choice(&g.cfg.keyboard_place)];
+                    ("On-screen keyboard position".into(), match p.2 {
+                        osk::Place::Own => "Every player can type at the same time.",
+                        osk::Place::Full => "Across the bottom of the whole screen, for one player at a time.",
+                        osk::Place::Other => "On a monitor nobody plays on, or else over the nearest other player.",
+                    }.into(), p.1.into())
+                }
                 Row::Args => ("Launch arguments".into(), "Extra arguments for the game itself, as in Steam's launch options.".into(),
                               if g.cfg.args.is_empty() { "None".into() } else { g.cfg.args.clone() }),
                 Row::Online => ("Internet access".into(), "Off keeps the copies in offline mode, which most games need. They still find each other.".into(),
@@ -1374,7 +1387,7 @@ impl Ui {
                 self.g.text_mid(&format!("Player {}", i + 1), cx, r.y + 44.0, 52.0, true, PLAYER[i % 4]);
                 self.g.text_mid("Press A on the controller for this player", cx, r.y + 128.0, 32.0, true, TEXT);
                 self.g.text_mid("or Enter on the keyboard for keyboard and mouse", cx, r.y + 180.0, 26.0, false, DIM);
-                let pads: Vec<String> = self.pads().iter().filter(|p| !p.steam_virtual || p.deck_controls).map(|p| p.label()).collect();
+                let pads: Vec<String> = pads::found(&self.pads()).iter().map(|p| p.label()).collect();
                 let found = if pads.is_empty() { "No controllers found".into() } else { pads.join("   ") };
                 let l = self.layout();
                 self.diagram(l, rect(r.x, r.y + 236.0, r.w, 180.0));
@@ -1383,36 +1396,21 @@ impl Ui {
                 self.footer(&[(Action::Ok, "THIS CONTROLLER"), (Action::Back, "CANCEL")]);
                 self.modal = Some(Modal::Assign(queue, seen));
             }
-            Some(Modal::Keyboard(t, kr, kc, shift)) => {
-                let r = self.panel(1180.0, 690.0);
+            Some(Modal::Keyboard(t, b)) => {
+                let r = self.panel(1400.0, 562.0);
                 self.g.text("Launch arguments", r.x + 50.0, r.y + 32.0, 34.0, true, TEXT);
-                let b = rect(r.x + 50.0, r.y + 92.0, r.w - 100.0, 70.0);
-                self.g.fill(b, 8.0, rgb(0x0e141b));
+                let line = rect(r.x + 50.0, r.y + 92.0, r.w - 100.0, 70.0);
+                self.g.fill(line, 8.0, rgb(0x0e141b));
                 let mut shown = format!("{t}|");
-                while self.g.text_width(&shown, 28.0, false) > b.w - 40.0 {
+                while self.g.text_width(&shown, 28.0, false) > line.w - 40.0 {
                     shown.remove(0);
                 }
-                self.g.text(&shown, b.x + 20.0, b.y + 16.0, 28.0, false, TEXT);
-                for row in 0..=KEYS.len() {
-                    let n = if row < KEYS.len() { 10 } else { KEYS_LAST.len() };
-                    let kw = (r.w - 100.0 - (n - 1) as f32 * 10.0) / n as f32;
-                    for c in 0..n {
-                        let k = rect(r.x + 50.0 + c as f32 * (kw + 10.0), r.y + 184.0 + row as f32 * 80.0, kw, 70.0);
-                        let on = (row, c) == (kr, kc);
-                        self.hits.push((k, Hit::Key(row, c)));
-                        self.g.fill(k, 8.0, if on { WHITE } else { PANEL_ON });
-                        let label = match KEYS.get(row) {
-                            Some(s) => {
-                                let ch = s.chars().nth(c).unwrap_or(' ');
-                                (if shift { ch.to_ascii_uppercase() } else { ch }).to_string()
-                            }
-                            None => KEYS_LAST[c].to_string(),
-                        };
-                        self.g.text_mid(&label, k.x + kw / 2.0, k.y + 15.0, 29.0, true, if on { BG } else { TEXT });
-                    }
-                }
+                self.g.text(&shown, line.x + 20.0, line.y + 16.0, 28.0, false, TEXT);
+                let area = rect(r.x + 50.0, r.y + 184.0, r.w - 100.0, 336.0);
+                let keys = b.draw(&mut self.g, area);
+                self.hits.extend(keys.into_iter().map(|(k, row, c)| (k, Hit::Key(row, c))));
                 self.footer(&[(Action::X, "DELETE"), (Action::Y, "SPACE"), (Action::Back, "CANCEL")]);
-                self.modal = Some(Modal::Keyboard(t, kr, kc, shift));
+                self.modal = Some(Modal::Keyboard(t, b));
             }
             None => {}
         }

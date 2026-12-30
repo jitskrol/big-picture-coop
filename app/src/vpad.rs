@@ -9,6 +9,7 @@
 //! It looks like the pads Steam Input makes (an Xbox 360 controller to games), which the Steam
 //! client itself leaves alone.
 
+use crate::osk::Room;
 use crate::pads::{self, Pad};
 use std::collections::HashMap;
 use std::fs::File;
@@ -16,7 +17,7 @@ use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -65,14 +66,21 @@ impl Id {
 /// What every player uses: the controller, and the event node while it is connected.
 type Users = Arc<Mutex<Vec<(Id, Option<String>)>>>;
 
-/// Two buttons that open and close Steam's on-screen keyboard: hold the first, press the second.
-/// Its first player types; that player's game gets no buttons meanwhile.
+/// The X screen each player's game is on (display name, where the keyboard goes), once it is there.
+pub type Screens = Arc<Mutex<HashMap<usize, (String, Room)>>>;
+
+/// Two buttons that open and close the on-screen keyboard: hold the first, press the second.
+/// The game of a player who types gets no buttons meanwhile.
 pub struct Keyboard {
     pub buttons: Option<(u16, u16)>,
     /// coop-wm.py reads who types from here ("keyboard N", 0: nobody).
     pub players_file: PathBuf,
-    pub open: Mutex<Option<usize>>,
+    pub open: Mutex<Open>,
+    pub screens: Screens,
 }
+
+/// Who types, and the keyboard's process (osk.rs).
+type Open = HashMap<usize, Child>;
 
 /// Choices for --keyboard-button, the first one is the default.
 pub const KEYBOARD_BUTTONS: [(&str, &str, Option<(u16, u16)>); 6] = [
@@ -95,7 +103,7 @@ enum Press {
 fn press(buttons: Option<(u16, u16)>, held: &[u16], code: u16, typing: bool) -> Press {
     let hit = buttons.is_some_and(|(a, b)| code == b && held.contains(&a) || (a, b) == (317, 318) && code == a && held.contains(&b));
     if typing && (code == 305 || code == 316) {
-        Press::Dismiss // B and Guide: Steam closes the keyboard itself
+        Press::Dismiss // B and Guide
     } else if hit {
         Press::Toggle
     } else {
@@ -104,20 +112,37 @@ fn press(buttons: Option<(u16, u16)>, held: &[u16], code: u16, typing: bool) -> 
 }
 
 impl Keyboard {
-    fn set(&self, open: &mut Option<usize>, to: Option<usize>, tell_steam: bool) {
-        *open = to;
+    /// Tells coop-wm.py: the one who opened a keyboard last, else another who still types.
+    fn note(&self, player: usize) {
         if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&self.players_file) {
-            writeln!(f, "keyboard {}", to.unwrap_or(0)).ok();
+            writeln!(f, "keyboard {player}").ok();
         }
-        if tell_steam {
-            println!("On-screen keyboard: {}", to.map(|n| format!("open for player {n}")).unwrap_or("close".into()));
-            let url = if to.is_some() { "steam://open/keyboard" } else { "steam://close/keyboard" };
-            std::thread::spawn(move || {
-                let r = Command::new("steam").args(["-ifrunning", url]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-                if let Err(e) = r {
-                    println!("On-screen keyboard: cannot run steam: {e}");
-                }
-            });
+    }
+
+    fn close(&self, open: &mut Open, player: usize) {
+        let Some(mut c) = open.remove(&player) else { return };
+        self.note(open.keys().min().copied().unwrap_or(0));
+        drop(c.stdin.take()); // it stops then
+        std::thread::spawn(move || c.wait());
+    }
+
+    fn open(&self, open: &mut Open, player: usize) {
+        let screens = self.screens.lock().unwrap();
+        let Some((display, room)) = screens.get(&player) else { return };
+        println!("On-screen keyboard: open for player {player} on {display}");
+        // Two keyboards never cover each other, or type on the same screen (the desktop itself:
+        // the text goes to the one player coop-wm.py gives the keyboard).
+        let under: Vec<usize> =
+            open.keys().filter(|p| screens.get(p).is_some_and(|s| s.0 == *display || s.1.overlaps(room))).copied().collect();
+        under.into_iter().for_each(|p| self.close(open, p));
+        let started = std::env::current_exe()
+            .and_then(|me| crate::launch::command(me).args(["keyboard", display]).args(room.args()).stdin(Stdio::piped()).spawn());
+        match started {
+            Ok(c) => {
+                open.insert(player, c);
+                self.note(player);
+            }
+            Err(e) => println!("On-screen keyboard: {e}"),
         }
     }
 
@@ -126,7 +151,11 @@ impl Keyboard {
         let mut out = vec![];
         for e in events {
             let mut open = self.open.lock().unwrap();
-            let typing = *open == Some(player);
+            // The keyboard stopped by itself (its Close key).
+            if open.get_mut(&player).is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+                self.close(&mut open, player);
+            }
+            let typing = open.contains_key(&player);
             let pressed = e.0 == EV_KEY && e.2 == 1 && !b.held.contains(&e.1);
             let released = e.0 == EV_KEY && e.2 == 0 && b.held.contains(&e.1);
             let what = if pressed { press(self.buttons, &b.held, e.1, typing) } else { Press::Game };
@@ -148,8 +177,12 @@ impl Keyboard {
             }
             match what {
                 Press::Toggle => b.waiting = Some((e.1, Instant::now() + HOLD)),
-                Press::Dismiss => self.set(&mut open, None, false),
-                Press::Game if typing => {}
+                Press::Dismiss => self.close(&mut open, player),
+                Press::Game if typing => {
+                    if let Some(to) = open.get_mut(&player).and_then(|c| c.stdin.as_mut()) {
+                        writeln!(to, "{} {} {}", e.0, e.1, e.2).ok();
+                    }
+                }
                 Press::Game => out.push(e),
             }
         }
@@ -165,10 +198,11 @@ impl Keyboard {
         }
         if let Some((code, _)) = b.waiting.take_if(|w| w.1 <= now) {
             let mut open = self.open.lock().unwrap();
-            if open.is_some() {
-                self.set(&mut open, None, true);
-            } else if steam_runs() {
-                self.set(&mut open, Some(player), true);
+            let ready = self.screens.lock().unwrap().contains_key(&player); // else the game is still starting
+            if open.contains_key(&player) {
+                self.close(&mut open, player);
+            } else if ready {
+                self.open(&mut open, player);
                 out.extend(neutral());
             } else {
                 out.push((EV_KEY, code, 1));
@@ -198,15 +232,6 @@ impl Buttons {
         let t = self.waiting.into_iter().chain(self.release).map(|w| w.1).min()?;
         Some(t.saturating_duration_since(Instant::now()).as_millis() as i32 + 1)
     }
-}
-
-fn steam_runs() -> bool {
-    let pid = std::env::var("HOME").ok().and_then(|h| std::fs::read_to_string(Path::new(&h).join(".steam/steam.pid")).ok());
-    let runs = pid.is_some_and(|p| std::fs::read_to_string(format!("/proc/{}/comm", p.trim())).is_ok_and(|c| c.starts_with("steam")));
-    if !runs {
-        println!("On-screen keyboard: it belongs to Steam, which is not running");
-    }
-    runs
 }
 
 /// How a real controller's buttons and axes translate.
@@ -503,6 +528,7 @@ fn feed(mut dev: File, first: Source, me: usize, player: usize, users: Users, ke
         if lost {
             source = None;
             buttons = Buttons::default();
+            keyboard.close(&mut keyboard.open.lock().unwrap(), player); // it would miss released buttons
             send(&mut dev, &neutral());
             before = pads::list().into_iter().map(|p| p.event).collect();
             let mut u = users.lock().unwrap();
@@ -588,6 +614,10 @@ mod tests {
         Map::new(ids, |k| k == 304, |a| abs.contains(&a)).unwrap()
     }
 
+    fn child(c: &str) -> Child {
+        std::process::Command::new(c).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap()
+    }
+
     #[test]
     fn keyboard_buttons() {
         let x = Some((314, 307));
@@ -601,7 +631,7 @@ mod tests {
 
     #[test]
     fn typing_player_is_muted() {
-        let k = Keyboard { buttons: Some((314, 307)), players_file: "/nonexistent".into(), open: Mutex::new(Some(1)) };
+        let k = Keyboard { buttons: Some((314, 307)), players_file: "/nonexistent".into(), open: Mutex::new([(1, child("cat"))].into()), screens: Default::default() };
         let mut b = Buttons::default();
         assert!(k.filter(1, &mut b, vec![(EV_KEY, 304, 1), (EV_ABS, 0, 900), (EV_KEY, 304, 0)]).is_empty());
         assert_eq!(k.filter(2, &mut Buttons::default(), vec![(EV_KEY, 304, 1)]), vec![(EV_KEY, 304, 1)]);
@@ -610,8 +640,24 @@ mod tests {
     }
 
     #[test]
+    fn own_keyboard_gets_the_presses() {
+        let k = Keyboard { buttons: None, players_file: "/nonexistent".into(), open: Mutex::new([(1, child("cat"))].into()), screens: Default::default() };
+        let mut b = Buttons::default();
+        assert!(k.filter(1, &mut b, vec![(EV_KEY, 304, 1), (EV_ABS, 17, -1)]).is_empty());
+        let mut heard = String::new();
+        let mut c = k.open.lock().unwrap().remove(&1).unwrap();
+        drop(c.stdin.take());
+        c.stdout.take().unwrap().read_to_string(&mut heard).unwrap();
+        assert_eq!(heard, "1 304 1\n3 17 -1\n");
+        c.wait().unwrap();
+        k.open.lock().unwrap().insert(1, c); // closed by itself: the game gets the controller back
+        assert_eq!(k.filter(1, &mut b, vec![(EV_KEY, 304, 0)]).len(), 1);
+        assert!(k.open.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn keyboard_needs_a_hold() {
-        let k = Keyboard { buttons: Some((314, 307)), players_file: "/nonexistent".into(), open: Mutex::new(None) };
+        let k = Keyboard { buttons: Some((314, 307)), players_file: "/nonexistent".into(), open: Default::default(), screens: Default::default() };
         let mut b = Buttons::default();
         let (select, x) = ((EV_KEY, 314, 1), (EV_KEY, 307, 1));
         assert_eq!(k.filter(1, &mut b, vec![select, x]), vec![select]); // Select at once, X waits

@@ -10,6 +10,7 @@ mod handler;
 mod instance;
 mod launch;
 mod layout;
+mod osk;
 mod padinput;
 mod pads;
 mod sdl;
@@ -52,8 +53,11 @@ Play options:
   --set KEY=VALUE    an option of the game's Linux add-on (see inspect)
   --ui-scale N       the same as --set ui_scale=N (Don't Starve Together: HUD and crafting menu size)
   --args \"...\"       extra launch arguments for the game
-  --keyboard-button B  hold these for Steam's on-screen keyboard: l3+r3 (both sticks
+  --keyboard-button B  hold these for the on-screen keyboard: l3+r3 (both sticks
                      pressed, default), select+x, select+y, select+a, select+b or off
+  --keyboard-place P where that keyboard appears: own (the player's own area,
+                     default), full (the width of the monitor) or other (another monitor,
+                     or over another player)
   --yes              accept the handler's own Windows files without asking
   --dry-run          prepare everything and print the commands, start nothing
   -v, --verbose      show every file operation of the handler
@@ -82,6 +86,7 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "ui" => ui::run(rest),
+        "keyboard" => osk::run(rest), // started by vpad.rs
         "list" => {
             let (all, problems) = handler::scan();
             for h in &all {
@@ -127,6 +132,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 set: vec![],
                 args: String::new(),
                 keyboard: vpad::KEYBOARD_BUTTONS[0].2,
+                keyboard_place: osk::PLACES[0].2,
             };
             let mut target = None;
             let mut it = rest.iter();
@@ -163,6 +169,10 @@ fn run(args: &[String]) -> Result<(), String> {
                     "--keyboard-button" => {
                         let v = val()?.to_lowercase();
                         o.keyboard = vpad::KEYBOARD_BUTTONS.iter().find(|k| k.0 == v).ok_or(format!("--keyboard-button: unknown value {v}"))?.2;
+                    }
+                    "--keyboard-place" => {
+                        let v = val()?.to_lowercase();
+                        o.keyboard_place = osk::PLACES.iter().find(|k| k.0 == v).ok_or(format!("--keyboard-place: unknown value {v}"))?.2;
                     }
                     "--layout" => {
                         let v = val()?;
