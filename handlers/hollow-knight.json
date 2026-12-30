@@ -1,0 +1,18 @@
+{
+  "steam_app": "367520",
+  "name": "Hollow Knight",
+  "tip": "Needs the HollowConnect mod in the Windows version of the game: github.com/gengsha/HollowConnect. Download the package for your game version and follow its manual installation. Player 1 picks LAN multiplayer, a port (e.g. 26950), Host Game; the others join 127.0.0.1 with the same port.",
+  "copy": [
+    "hollow_knight_Data/Managed/Mods/HKMP/HollowConnect.dll",
+    "hollow_knight_Data/Managed/Mods/HKMP/HollowConnect.Core.dll",
+    "hollow_knight_Data/Managed/Mods/HKMP/HollowConnect.Steam.dll",
+    "hollow_knight_Data/Managed/Mods/HKMP/BouncyCastle.Cryptography.dll"
+  ],
+  "widescreen": {
+    "file": "hollow_knight_Data/Managed/Assembly-CSharp.dll",
+    "unless": "11 11 19 40",
+    "option": {
+      "Pillar": "Yes"
+    }
+  }
+}
