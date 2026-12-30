@@ -1,15 +1,17 @@
-<img width="640" height="360" alt="Big Picture Co-Op main screen" src="https://github.com/user-attachments/assets/cbfd6973-b8f3-45f1-a6fe-72d9959e542e" /><img width="640" height="360" alt="Big Picture Co-Op Options" src="https://github.com/user-attachments/assets/974c26a3-2ad7-41fb-b73a-333134aaebe5" /><img width="640" height="360" alt="BPCO Game 2p vertical" src="https://github.com/user-attachments/assets/97369629-5ebc-485c-89b0-608a3f28d5e2" />
-
+<img width="640" height="360" alt="Big Picture Co-Op main screen" src="https://github.com/user-attachments/assets/cbfd6973-b8f3-45f1-a6fe-72d9959e542e" /><img width="640" height="360" alt="Big Picture Co-Op Options" src="https://github.com/user-attachments/assets/974c26a3-2ad7-41fb-b73a-333134aaebe5" /><img width="640" height="360" alt="Screenshot from 2026-12-29 11-30-58" src="https://github.com/user-attachments/assets/7b4bcebc-5f09-48cd-97e3-3ab9f994eff4" />
 
 # Big Picture Co-Op
 Big Picture Co-Op enables certain Windows games with LAN multiplayer to run in local split screen on Linux and Steam Deck/Machine using Proton and
-the Goldberg emulator. It is intended to be used through Steam's Big Picture Mode (Gaming Mode on SteamOS)
-with a controller to facilitate the world's best form of gaming: couch co-op.
+the Goldberg emulator. It is intended to be used through Steam's Big Picture Mode (Gaming Mode on SteamOS) with a controller to facilitate the world's 
+best form of gaming: couch co-op.
 
-The tool supports up to four player split screen multiplayer over two screens using a single Steam copy of the game. 
-It is technically compatible with handlers from [Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus) 
-from [hub.splitscreen.me](https://hub.splitscreen.me) that support hundreds of games on Windows machines, though individual
-testing is required and adjustments may be necessary. 
+**Key features:** 
+1. Up to four player split screen multiplayer over two screens using a single Steam copy of the game via LAN.
+2. Technically compatible with all handlers from [Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus) 
+from [hub.splitscreen.me](https://hub.splitscreen.me), though results will vary from game to game.
+3. Big Picture inspired UI that's easy to navigate with a controller on a big screen.
+4. Stream from a gaming PC to a Linux device (like a docked Steam Deck) using Remote Play
+5. On-screen keyboards for every player for creating characters, entering passwords, etc.  
 
 This project is inspired by Nucleus Coop and similar projects like [PartyDeck](https://github.com/partydeck/partydeck),
 which you might also want to check out. 
@@ -120,16 +122,28 @@ Each game has its own settings screen where handlers adjusted for this tool can 
 can be configured. For example, the handlers for Don't Starve Together and Valheim allow the player HUD to be scaled up further
 than normal settings allow, to compensate for the smaller screen. These settings are game-specific, however, and require tweaks to the handler.
 
-Controls (in a game's settings you can change which buttons open the on-screen keyboard; the rest is fixed): 
-- **Both sticks pressed** (held for 0.4 s) opens Steam's on-screen keyboard for that player.
+Controls
+- **Both sticks pressed** (held for 0.4 s) opens the on-screen keyboard (can be changed in Options)
 - **Select + Start** held for 2 seconds, or **Ctrl+Q**, closes every player.
-- Keyboard and mouse: the mouse selects which screen gets the keyboard; **Ctrl+Tab** moves
-  them to the next player.
+- Keyboard and mouse: keyboard control follows the mouse, **Ctrl+Tab** cycles between players. 
 - A handler that brings its own Windows files (dlls) lists them and asks before the first launch, and again whenever those files change.
 
 If a game does not work, see [HANDLERS.md](HANDLERS.md): how to find out why and fix it with a small
 add-on file or an edited copy of the handler. The add-ons that come with this project are in
 [handlers/](handlers/).
+
+## Steam Remote Play
+BPCO supports Steam Remote play to allow streaming from a gaming PC to a device in your living room. This is intended for running heavier games
+that your docked device (like a Steam Deck) would struggle to run multiple instances of simultaneously. 
+
+Add BPCO to the same Steam account as is logged in on your device. With Steam running on both machines, BPCO should turn up under "non-steam games"
+on the device with "Stream from [GAMING PC]" instead of the regular play button. If BPCO is also installed on the device you may see two versions. 
+The version you can stream will be the one without artwork. This requires a fast connection, ideally with both machines connected to an Ethernet cable. 
+
+Controllers can connect to the docked device as usual, BPCO will forward them to the streaming PC. They will show up labelled "Steam Controller 1-4", regardless 
+of the type of controller, so assign them to the correct player to be sure. 
+
+Known limitation: turning on internet access under game options (off by default) may cause a black screen. 
 
 ## Limitations
 -The Goldberg emulator only works on games that support LAN multiplayer. Games with online only multiplayer 
