@@ -28,6 +28,17 @@ pub struct Addon {
     /// Files of the game that every player gets a copy of: the game writes to them, and through a
     /// link that would change the real install.
     pub copy: Vec<String>,
+    pub widescreen: Option<Widescreen>,
+}
+
+/// A game locked to 16:9: that number in one of its files becomes the shape of the player's area.
+#[derive(Clone, Debug)]
+pub struct Widescreen {
+    pub file: String,
+    /// Bytes of a game version that needs something else: with these in the file, nothing changes.
+    unless: Vec<u8>,
+    /// Only with this value of the handler's own option.
+    option: Option<(String, String)>,
 }
 
 fn text(v: &Value) -> String {
@@ -61,8 +72,17 @@ fn parse(v: &Value) -> Addon {
         let label = if o["label"].is_string() { text(&o["label"]) } else { key.clone() };
         options.push(Opt { key, label, help: text(&o["help"]), values, start, ini, args: o["args"].as_str().map(String::from), unity });
     }
-    let copy = v["copy"].as_array().into_iter().flatten().map(text).collect();
-    Addon { tip: v["tip"].as_str().map(String::from), options, copy }
+    let mut copy: Vec<String> = v["copy"].as_array().into_iter().flatten().map(text).collect();
+    let w = &v["widescreen"];
+    let widescreen = w["file"].as_str().map(|file| {
+        copy.push(file.to_string());
+        Widescreen {
+            file: file.to_string(),
+            unless: text(&w["unless"]).split_whitespace().filter_map(|b| u8::from_str_radix(b, 16).ok()).collect(),
+            option: w["option"].as_object().and_then(|o| o.iter().next()).map(|(k, v)| (k.clone(), text(v))),
+        }
+    });
+    Addon { tip: v["tip"].as_str().map(String::from), options, copy, widescreen }
 }
 
 /// The add-on for a Steam app. Your own handlers folder (~/.local/share/big-picture-coop/handlers)
@@ -82,6 +102,33 @@ pub fn load(appid: &str) -> Addon {
         }
     }
     Addon::default()
+}
+
+impl Widescreen {
+    /// Change the player's own copy (in `inst`) of the file; `orig` is the real game. Only for areas
+    /// wider than 16:9. Returns a line for the log.
+    pub fn apply(&self, orig: &Path, inst: &Path, handler_options: &Value, width: f64, height: f64) -> Result<Option<String>, String> {
+        let locked = 16.0f32 / 9.0;
+        let shape = (width / height) as f32;
+        let off = self.option.as_ref().is_some_and(|(k, v)| text(&handler_options[k]) != *v);
+        if off || shape.is_nan() || shape < locked + 0.01 {
+            return Ok(None);
+        }
+        // find() also keeps a bad path, or a link to the real install, out.
+        let (Some(from), Some(to)) = (find(orig, &self.file)?.pop(), find(inst, &self.file)?.pop()) else {
+            return Ok(Some(format!("wider picture: no {} in this game, left as is", self.file)));
+        };
+        let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        if !self.unless.is_empty() && read(&from)?.windows(self.unless.len()).any(|w| w == self.unless) {
+            return Ok(None);
+        }
+        let mut data = read(&to)?;
+        let n = crate::engine::patch_bytes(&mut data, &locked.to_le_bytes(), &shape.to_le_bytes(), true);
+        if n > 0 {
+            std::fs::write(&to, data).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+        Ok(Some(format!("wider picture: 16:9 changed to this player's shape in {} ({n} place(s))", self.file)))
+    }
 }
 
 impl Opt {
@@ -188,6 +235,48 @@ mod tests {
         assert_eq!((hits, name.as_str()), (vec![keys[0], keys[3]], "GuiScale_h1"));
         assert_eq!(data, "hex(4):00,00,00,60,66,66,f2,3f");
         assert!(o.unity_float("117", &keys).is_none());
+    }
+
+    #[test]
+    fn widescreen_only_where_it_fits() {
+        let d = std::env::temp_dir().join(format!("lc-wide-{}", std::process::id()));
+        for s in ["orig/D", "p1/D"] {
+            std::fs::create_dir_all(d.join(s)).unwrap();
+        }
+        let (orig, inst) = (d.join("orig"), d.join("p1"));
+        let old = [&[1u8, 2][..], &[0x39, 0x8e, 0xe3, 0x3f], &[3]].concat();
+        let put = |data: &[u8]| {
+            std::fs::write(orig.join("D/a.dll"), data).unwrap();
+            std::fs::write(inst.join("D/a.dll"), data).unwrap();
+        };
+        let got = || std::fs::read(inst.join("D/a.dll")).unwrap();
+        let a = parse(&serde_json::json!({"widescreen": {"file": "D/a.dll", "unless": "11 11 19 40", "option": {"Pillar": "Yes"}}}));
+        assert_eq!(a.copy, ["D/a.dll"]);
+        let (w, yes) = (a.widescreen.unwrap(), serde_json::json!({"Pillar": "Yes"}));
+        put(&old);
+        for (o, x, y) in [(&yes, 960.0, 1080.0), (&yes, 1920.0, 1080.0), (&serde_json::json!({"Pillar": "No"}), 1920.0, 540.0)] {
+            assert!(w.apply(&orig, &inst, o, x, y).unwrap().is_none());
+            assert_eq!(got(), old);
+        }
+        assert!(w.apply(&orig, &inst, &yes, 1920.0, 540.0).unwrap().unwrap().contains("1 place"));
+        assert_eq!(got(), [1, 2, 0x39, 0x8e, 0x63, 0x40, 3]);
+        assert_eq!(std::fs::read(orig.join("D/a.dll")).unwrap(), old);
+        // The newer game version.
+        let new = [&old[..], &[0x11, 0x11, 0x19, 0x40]].concat();
+        put(&new);
+        assert!(w.apply(&orig, &inst, &yes, 1920.0, 540.0).unwrap().is_none());
+        assert_eq!(got(), new);
+        // A link to the real install is never written through.
+        std::fs::remove_file(inst.join("D/a.dll")).unwrap();
+        put_link(&orig.join("D/a.dll"), &inst.join("D/a.dll"));
+        std::fs::write(orig.join("D/a.dll"), &old).unwrap();
+        w.apply(&orig, &inst, &yes, 1920.0, 540.0).unwrap();
+        assert_eq!(std::fs::read(orig.join("D/a.dll")).unwrap(), old);
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    fn put_link(to: &Path, at: &Path) {
+        std::os::unix::fs::symlink(to, at).unwrap();
     }
 
     #[test]

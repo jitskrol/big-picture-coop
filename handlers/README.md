@@ -16,13 +16,15 @@ When a game does not work, see [HANDLERS.md](../HANDLERS.md).
 The `.json` files add what big-picture-coop knows about a game on top of its Nucleus handler: a tip shown
 before playing, and extra options for the game options screen. One file per game, found by Steam app
 id; one in `~/.local/share/big-picture-coop/handlers/` replaces the one that comes with the program. They cannot run code: an option changes a key in one of the game's own ini files or a
-Unity setting inside the players' folders, or adds launch arguments. Example: `dont-starve-together.json`.
+Unity setting inside the players' folders, or adds launch arguments, and `widescreen` changes one number
+in the players' own copy of a game file. Example: `dont-starve-together.json`.
 
 | Field | Meaning |
 |---|---|
 | `steam_app` | Steam app id of the game |
 | `tip` | Shown on the game's page |
 | `copy` | Files of the game (path or name) every player gets a copy of, because the game writes to them |
+| `widescreen` | For a game locked to 16:9: in each player's copy of `file`, that number (as a 4-byte float) becomes the shape of the player's area. Only for areas wider than 16:9. `unless`: bytes (hex) that mark a game version to leave alone. `option`: only with this value of the handler's own option, such as `{"Pillar": "Yes"}`. Example: `hollow-knight.json` |
 | `options[].key` | Name for the command line: `--set key=value` |
 | `options[].label`, `help` | Shown in the options screen |
 | `options[].min`, `max`, `step`, `start` | A whole number; `start` is the first value when it is switched on |

@@ -100,7 +100,7 @@ Steam app id, cannot run code, and only changes files inside the players' own fo
     }
 
 All fields are described in [handlers/README.md](handlers/README.md). The ones in this repository
-(`handlers/*.json`) are working examples for Don't Starve Together, Valheim and Windrose.
+(`handlers/*.json`) are working examples for Don't Starve Together, Hollow Knight, Valheim and Windrose.
 
 ## Fixing the handler itself
 

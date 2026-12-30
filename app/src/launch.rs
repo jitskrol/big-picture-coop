@@ -760,6 +760,13 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
         for wl in &writes {
             println!("  handler {wl}");
         }
+        if let Some(w) = &addon.widescreen {
+            let c = &ctx_players[i];
+            let (width, height) = (c["Width"].as_f64().unwrap_or(0.0), c["Height"].as_f64().unwrap_or(0.0));
+            if let Some(line) = w.apply(&orig, &inst, &c["Options"], width, height)? {
+                println!("  {line}");
+            }
+        }
         if !reg.is_empty() {
             println!("  handler registry settings: {} value(s)", reg.len());
         }
