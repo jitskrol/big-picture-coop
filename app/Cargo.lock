@@ -10,8 +10,9 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "big-picture-coop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "roxmltree",
  "rquickjs",
  "serde_json",
 ]
@@ -92,6 +93,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "860463dbb4c1d8d2df5b9938771d671ec6f30a8acea945add969ad74987b2ff0"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

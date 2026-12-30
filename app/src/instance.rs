@@ -28,15 +28,26 @@ impl Rules {
         let bin = game["BinariesFolder"].as_str().unwrap_or("").replace('\\', "/");
         let exe = game["ExecutableName"].as_str().unwrap_or("");
         let exe_rel = if bin.is_empty() { exe.to_string() } else { format!("{}/{exe}", bin.trim_matches('/')) };
+        let symlink_exe = game["SymlinkExe"].as_bool().unwrap_or(false);
+        let mut file_copy = list(game, "FileSymlinkCopyInstead");
+        if !symlink_exe {
+            // Like the game's own program: a launcher looks for its files in the folder it is in.
+            for k in ["ExecutableToLaunch", "LauncherExe"] {
+                let l = game[k].as_str().unwrap_or("").replace('\\', "/").trim_matches('/').to_lowercase();
+                if !l.is_empty() {
+                    file_copy.push(l);
+                }
+            }
+        }
         Rules {
             symlink_folders: game["SymlinkFolders"].as_bool().unwrap_or(false),
-            symlink_exe: game["SymlinkExe"].as_bool().unwrap_or(false),
+            symlink_exe,
             exe_rel: exe_rel.to_lowercase(),
             dir_exclusions: list(game, "DirExclusions"),
             dir_symlink_exclusions: list(game, "DirSymlinkExclusions"),
             dir_copy: list(game, "DirSymlinkCopyInstead"),
             file_exclusions: list(game, "FileSymlinkExclusions"),
-            file_copy: list(game, "FileSymlinkCopyInstead"),
+            file_copy,
         }
     }
 }

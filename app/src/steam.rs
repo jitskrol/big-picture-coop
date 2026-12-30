@@ -100,6 +100,14 @@ pub fn app_dir(root: &Path, appid: &str) -> Option<PathBuf> {
     None
 }
 
+/// The Windows user folder of a game that was played through Proton from Steam.
+pub fn user_folder(root: &Path, appid: &str) -> Option<PathBuf> {
+    libraries(root)
+        .into_iter()
+        .map(|l| l.join("steamapps/compatdata").join(appid).join("pfx/drive_c/users/steamuser"))
+        .find(|p| p.is_dir())
+}
+
 /// Installed Proton versions as (name, folder).
 pub fn proton_versions(root: &Path) -> Vec<(String, PathBuf)> {
     let mut out = vec![];

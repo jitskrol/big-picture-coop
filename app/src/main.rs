@@ -17,6 +17,7 @@ mod sdl;
 mod steam;
 mod ui;
 mod vpad;
+mod xml;
 
 use std::path::PathBuf;
 

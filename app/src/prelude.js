@@ -199,6 +199,15 @@ function __iniSet(text, section, key, value) {
   return lines.join(crlf ? "\r\n" : "\n") + (crlf ? "\r\n" : "\n");
 }
 
+// XML settings files. "own" is the same file of the user's normal install, for a player who has none yet.
+function __xml(p, path, xpath, kind, attribute, value) {
+  var file = __lx(path), user = __lx(p.UserRoot) + "/";
+  var own = p.SteamUser && file.indexOf(user) === 0 ? p.SteamUser + "/" + file.slice(user.length) : "";
+  var note = __call("xml", [file, own, String(xpath), kind, String(attribute), String(value)]);
+  if (note && __rec.notes.indexOf(note) < 0) __rec.notes.push(note);
+  return !note;
+}
+
 // ---- Context: one per player, like Nucleus' GenericContext ------------------------------------
 function __makeContext(p) {
   var used = function (name) { __rec.contextUsed[name] = true; };
@@ -296,6 +305,9 @@ function __makeContext(p) {
     EditRegKeyNoBackup: function (base, key, name, value, type) {
       __call("reg", [String(base), String(key), String(name), String(value), String(type)]);
     },
+    ChangeXmlNodeInnerTextValue: function (path, xpath, value) { return __xml(p, path, xpath, "inner", "", value); },
+    ChangeXmlNodeValue: function (path, xpath, value) { return __xml(p, path, xpath, "value", "", value); },
+    ChangeXmlAttributeValue: function (path, xpath, name, value) { return __xml(p, path, xpath, "attribute", name, value); },
     ConvertToBytes: function (v) {
       // Nucleus: the float as 4 little-endian bytes, used with PatchFile.
       return __call("floatbytes", Number(v));

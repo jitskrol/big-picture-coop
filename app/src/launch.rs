@@ -366,9 +366,9 @@ fn goldberg_dll(given: Option<&Path>, exe: &Path) -> Result<PathBuf, String> {
 
 /// Everything needed to start this game is there; otherwise what is missing.
 pub fn ready(h: &Handler, root: &Path) -> Result<(), String> {
-    let (_, orig, exe) = locate(h, root)?;
+    let at = locate(h, root)?;
     if h.game["UseGoldberg"].as_bool().unwrap_or(false) {
-        goldberg_dll(None, &orig.join(exe))?;
+        goldberg_dll(None, &at.root.join(&at.exe_rel))?;
     }
     if !have("bwrap") {
         return Err("bwrap (bubblewrap) is not installed".into());
@@ -383,22 +383,36 @@ struct PlayerPlan {
     /// Where the on-screen keyboard goes.
     keyboard: Room,
     pad: Option<Pad>,
+    /// What is started: the game's program, or the handler's launcher.
     exe: PathBuf,
+    launcher: bool,
     args: Vec<String>,
     /// WINEDLLOVERRIDES entries (dll names to load native-first).
     dll_overrides: Vec<String>,
 }
 
-/// The Steam game a handler is for: app id, install folder, program inside it.
-pub fn locate(h: &Handler, root: &Path) -> Result<(String, PathBuf, String), String> {
+/// The Steam game a handler is for.
+pub struct Located {
+    pub appid: String,
+    /// Where Steam installed it.
+    pub install: PathBuf,
+    /// The game folder as the handler means it: on Windows, Nucleus users pick the program itself, and
+    /// its folder (without the handler's BinariesFolder) is the game folder. Often the same as
+    /// `install`, but Elden Ring for example has everything in a folder "Game" inside it.
+    pub root: PathBuf,
+    /// The program, relative to `root`.
+    pub exe_rel: String,
+}
+
+pub fn locate(h: &Handler, steam_root: &Path) -> Result<Located, String> {
     let (g, name) = (&h.game, h.name());
     let appid = h.appid().ok_or("the handler has no SteamID (only Steam games are supported so far)")?;
-    let orig = steam::app_dir(root, &appid).ok_or(format!("{name} is not installed in Steam"))?;
+    let install = steam::app_dir(steam_root, &appid).ok_or(format!("{name} is not installed in Steam"))?;
     let bin = g["BinariesFolder"].as_str().unwrap_or("").replace('\\', "/");
     let exe_name = g["ExecutableName"].as_str().ok_or("the handler has no ExecutableName")?;
     let exe_rel = if bin.is_empty() { exe_name.to_string() } else { format!("{}/{exe_name}", bin.trim_matches('/')) };
-    if !orig.join(&exe_rel).is_file() {
-        let what = match linux_build(&orig, &exe_rel) {
+    let Some((root, exe_rel)) = find_program(&install, &exe_rel) else {
+        let what = match linux_build(&install, &exe_rel) {
             Some(elf) => format!(
                 "{name} is installed as its Linux version ({}), but this handler is made for Windows.",
                 elf.file_name().unwrap_or_default().to_string_lossy()
@@ -406,8 +420,92 @@ pub fn locate(h: &Handler, root: &Path) -> Result<(String, PathBuf, String), Str
             None => format!("The Windows version of {name} is not installed ({exe_rel} is missing)."),
         };
         return Err(format!("{what} To download the Windows version, go to {SWITCH_TO_WINDOWS}").replace("{name}", &name));
+    };
+    Ok(Located { appid, install, root, exe_rel })
+}
+
+/// How deep below the game folder programs are looked for.
+const PROGRAM_DEPTH: usize = 6;
+
+/// Every file under `dir` whose path ends with `rel` (upper and lower case are the same, as on
+/// Windows), nearest first. Linked folders are only followed when `links` is set.
+fn files_ending_with(dir: &Path, rel: &str, links: bool) -> Vec<PathBuf> {
+    let want: Vec<String> = rel.split('/').filter(|c| !c.is_empty()).map(str::to_lowercase).collect();
+    let mut found = vec![];
+    let mut level = vec![dir.to_path_buf()];
+    for _ in 0..PROGRAM_DEPTH + want.len() {
+        let mut next = vec![];
+        for d in &level {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if links || !p.is_symlink() {
+                        next.push(p);
+                    }
+                    continue;
+                }
+                let have: Vec<String> =
+                    p.strip_prefix(dir).unwrap_or(&p).components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+                if !want.is_empty() && have.ends_with(&want) && p.is_file() {
+                    found.push(p);
+                }
+            }
+        }
+        level = next;
     }
-    Ok((appid, orig, exe_rel))
+    // Side by side in folders like Win32 and Win64: the 64-bit one.
+    found.sort_by_key(|p| {
+        let r = p.strip_prefix(dir).unwrap_or(p);
+        (r.components().count(), !r.to_string_lossy().contains("64"), p.clone())
+    });
+    found
+}
+
+/// The game folder and the program inside it, for a program the handler calls `exe_rel`: right in the
+/// install folder, or else in the nearest folder below that has it (Game, Bin, ...).
+fn find_program(install: &Path, exe_rel: &str) -> Option<(PathBuf, String)> {
+    if install.join(exe_rel).is_file() {
+        return Some((install.to_path_buf(), exe_rel.to_string()));
+    }
+    let exe = files_ending_with(install, exe_rel, false).into_iter().next()?;
+    let mut root = exe.as_path();
+    for _ in exe_rel.split('/').filter(|c| !c.is_empty()) {
+        root = root.parent()?;
+    }
+    let rel = exe.strip_prefix(root).ok()?.to_string_lossy().into_owned();
+    Some((root.to_path_buf(), rel))
+}
+
+/// The program the handler wants started in place of the game's own (which that program then starts):
+/// ExecutableToLaunch, or else LauncherExe. For example the launcher of a co-op mod.
+fn launcher_name(game: &Value) -> Option<String> {
+    ["ExecutableToLaunch", "LauncherExe"]
+        .iter()
+        .filter_map(|k| game[*k].as_str())
+        .map(|v| v.trim().replace('\\', "/").trim_matches('/').to_string())
+        .find(|v| !v.is_empty())
+}
+
+/// The launcher inside a player's game folder. Looked up after the handler's Play(), which often puts it there.
+fn find_launcher(game: &Value, inst: &Path, root: &Path, files: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(name) = launcher_name(game) else { return Ok(None) };
+    if name.contains(':') || name.contains("NucleusDefined") || name.split('/').any(|c| c == "..") {
+        // A program elsewhere on a Windows PC, or one Nucleus asks the user for.
+        println!("  launcher {name}: only launchers inside the game folder are supported, starting the game itself");
+        return Ok(None);
+    }
+    if let Some(p) = Some(inst.join(&name)).filter(|p| p.is_file()).or_else(|| files_ending_with(inst, &name, true).into_iter().next()) {
+        return Ok(Some(p));
+    }
+    // Some handlers bring the launcher and leave the one in the game folder out of the players' copies.
+    let file = name.rsplit('/').next().unwrap_or(&name);
+    let left_out = game["FileSymlinkExclusions"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).any(|v| v.eq_ignore_ascii_case(file));
+    let fix = if left_out {
+        format!("It normally comes with the handler: download the handler again, or put the files of the mod it belongs to in {}.", files.display())
+    } else {
+        format!("If it belongs to a mod, install that mod in {} (see the handler's notes).", root.display())
+    };
+    Err(format!("{name} is missing. This handler starts the game through it. {fix}"))
 }
 
 const SWITCH_TO_WINDOWS: &str = "{name} > Properties > Compatibility in Steam, tick \"Force the use of a specific \
@@ -453,12 +551,13 @@ pub fn linux_build(orig: &Path, exe_rel: &str) -> Option<PathBuf> {
 /// when Steam kept a few Windows files after switching): the game would most likely crash without a word.
 /// None when the user forced a compatibility tool for this game in Steam.
 pub fn linux_warning(h: &Handler, root: &Path) -> Option<String> {
-    let (appid, orig, exe_rel) = locate(h, root).ok()?;
-    let forced = steam::forced_compat_tool(root, &appid).filter(|t| !t.to_lowercase().contains("linuxruntime"));
+    let at = locate(h, root).ok()?;
+    let forced = steam::forced_compat_tool(root, &at.appid).filter(|t| !t.to_lowercase().contains("linuxruntime"));
     if forced.is_some() {
         return None;
     }
-    let elf = linux_build(&orig, &exe_rel)?;
+    let exe = at.root.join(&at.exe_rel);
+    let elf = linux_build(&at.install, &exe.strip_prefix(&at.install).unwrap_or(&exe).to_string_lossy())?;
     let name = h.name();
     let file = elf.file_name().unwrap_or_default().to_string_lossy().into_owned();
     Some(format!(
@@ -495,7 +594,10 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
 
     // Game, Proton, Goldberg
     let root = steam::find_root().ok_or("Steam folder not found")?;
-    let (appid, orig, exe_rel) = locate(h, &root)?;
+    let Located { appid, install, root: orig, exe_rel } = locate(h, &root)?;
+    if orig != install {
+        println!("Game folder: {} (where {exe_rel} is)", orig.display());
+    }
     if let Some(w) = linux_warning(h, &root) {
         println!("Warning: {w}");
     }
@@ -578,6 +680,8 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
 
     // Per-player setup
     let gdir = data_dir().join("games").join(h.slug());
+    // Where the game keeps the user's own settings when it is played normally.
+    let steam_user = steam::user_folder(&root, &appid).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let mut ctx_players = vec![];
     for i in 0..o.players {
         let ((x, y, w, hgt), (_, _, sw, sh)) = rects[i];
@@ -597,6 +701,7 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
             "HandlersFolder": h.js.parent().unwrap_or(Path::new(".")).to_string_lossy(),
             "NucleusFolder": data_dir().to_string_lossy(),
             "UserRoot": drive_c.join("users/steamuser").to_string_lossy(), "DriveC": drive_c.to_string_lossy(),
+            "SteamUser": steam_user,
         }));
     }
     let all_ctx = Value::Array(ctx_players.clone());
@@ -721,6 +826,10 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
                 }
             }
         }
+        let launcher = find_launcher(&h.engine.eval_json("__gameJSON()")?, &inst, &orig, h.files_folder())?;
+        if let Some(l) = &launcher {
+            println!("  starts through {}", l.strip_prefix(&inst).unwrap_or(l).display());
+        }
         let mut extra = vec![];
         for (k, v) in o.set.iter().filter(|_| !o.dry_run) {
             if let Some(opt) = addon.options.iter().find(|a| a.key == *k) {
@@ -736,7 +845,7 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
         }
         args.extend(extra);
         args.extend(split_args(&o.args));
-        plans.push(PlayerPlan { n, dir: pdir, rect: rects[i].0, keyboard: Room::new(o.keyboard_place, i, &rects, &monitors), pad: chosen[i].clone(), exe, args, dll_overrides: overrides });
+        plans.push(PlayerPlan { n, dir: pdir, rect: rects[i].0, keyboard: Room::new(o.keyboard_place, i, &rects, &monitors), pad: chosen[i].clone(), launcher: launcher.is_some(), exe: launcher.unwrap_or(exe), args, dll_overrides: overrides });
     }
 
     // What the handler asked for, and what big-picture-coop did with it.
@@ -910,7 +1019,14 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
         }
         b.extend(["--chdir".into(), p.exe.parent().unwrap().to_string_lossy().into_owned()]);
 
-        let mut game: Vec<String> = vec![proton.join("proton").to_string_lossy().into_owned(), "waitforexitandrun".into()];
+        let mut game: Vec<String> = vec![];
+        if p.launcher {
+            // A launcher may close as soon as the game runs: then wait for the rest of the prefix, or this
+            // player would count as finished (and their gamescope would close with the game in it).
+            game.extend(["sh", "-c", "\"$@\"; WINEPREFIX=\"$STEAM_COMPAT_DATA_PATH/pfx\" exec \"$0\" -w"].map(String::from));
+            game.push(proton.join("files/bin/wineserver").to_string_lossy().into_owned());
+        }
+        game.extend([proton.join("proton").to_string_lossy().into_owned(), "waitforexitandrun".into()]);
         if screen == Screen::WineDesktop {
             // Wine's explorer.exe opens a desktop window of the tile's size and runs the game in it.
             game.push("explorer.exe".into());
@@ -1137,6 +1253,51 @@ mod tests {
         std::fs::remove_file(g.join("bin/game_linux")).unwrap();
         std::fs::write(g.join("Game.x86_64"), b"\x7fELF....").unwrap();
         assert_eq!(linux_build(&g, "game.exe"), Some(g.join("Game.x86_64")));
+        std::fs::remove_dir_all(&g).unwrap();
+    }
+
+    #[test]
+    fn program_found_in_any_folder() {
+        let g = tmp("program");
+        let put = |p: &str| {
+            std::fs::create_dir_all(g.join(p).parent().unwrap()).unwrap();
+            std::fs::write(g.join(p), b"MZ").unwrap();
+        };
+        let at = |rel: &str| find_program(&g, rel).map(|(r, e)| (r.strip_prefix(&g).unwrap().to_string_lossy().into_owned(), e));
+        let is = |r: &str, e: &str| Some((r.to_string(), e.to_string()));
+        assert_eq!(at("game.exe"), None);
+        put("Engine/Deep/Win32/Game.exe");
+        put("Engine/Deep/Win64/Game.exe");
+        assert_eq!(at("game.exe"), is("Engine/Deep/Win64", "Game.exe"));
+        // With the handler's BinariesFolder the game folder is the one above it.
+        assert_eq!(at("deep/win32/game.exe"), is("Engine", "Deep/Win32/Game.exe"));
+        assert_eq!(at("bin/game.exe"), None);
+        put("Bin/game.exe");
+        assert_eq!(at("game.exe"), is("Bin", "game.exe")); // nearest
+        assert_eq!(at("Bin/game.exe"), is("", "Bin/game.exe"));
+        put("game.exe");
+        assert_eq!(at("game.exe"), is("", "game.exe"));
+        std::fs::remove_dir_all(&g).unwrap();
+    }
+
+    #[test]
+    fn launcher_of_the_handler() {
+        let g = tmp("launcher");
+        let find = |game: Value| find_launcher(&game, &g, Path::new("/game"), Path::new("/files"));
+        assert_eq!(find(json!({"ExecutableName": "game.exe"})), Ok(None));
+        assert_eq!(find(json!({"LauncherExe": "", "ExecutableToLaunch": null})), Ok(None));
+        let e = find(json!({"LauncherExe": "mod_launcher.exe"})).unwrap_err();
+        assert!(e.starts_with("mod_launcher.exe is missing.") && e.contains("/game"), "{e}");
+        let e = find(json!({"LauncherExe": "mod_launcher.exe", "FileSymlinkExclusions": ["Mod_Launcher.exe"]})).unwrap_err();
+        assert!(e.contains("/files") && !e.contains("/game"), "{e}");
+        std::fs::create_dir_all(g.join("Sub")).unwrap();
+        std::fs::write(g.join("Sub/Mod_Launcher.exe"), b"MZ").unwrap();
+        std::fs::write(g.join("other.exe"), b"MZ").unwrap();
+        assert_eq!(find(json!({"LauncherExe": "mod_launcher.exe"})), Ok(Some(g.join("Sub/Mod_Launcher.exe"))));
+        assert_eq!(find(json!({"LauncherExe": "sub\\mod_launcher.exe"})), Ok(Some(g.join("Sub/Mod_Launcher.exe"))));
+        assert_eq!(find(json!({"LauncherExe": "mod_launcher.exe", "ExecutableToLaunch": "other.exe"})), Ok(Some(g.join("other.exe"))));
+        assert_eq!(find(json!({"LauncherExe": "C:\\Tools\\x.exe"})), Ok(None));
+        assert_eq!(find(json!({"LauncherExe": "Pick a file|NucleusDefined"})), Ok(None));
         std::fs::remove_dir_all(&g).unwrap();
     }
 

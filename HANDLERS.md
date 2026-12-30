@@ -74,6 +74,7 @@ log files inside the player's prefix (`games/<game>/pN/pfx/pfx/drive_c/users/ste
 | The game hangs at start offline | It waits for an online login | Turn "Internet access" on in the game options, or pick an offline mode in the game |
 | Hosting changes a file in the real game folder | The game writes next to its program | Add the file to `copy` in the game's add-on (below) |
 | Text or menus far too small on a TV | The game's own UI scale is too small | Add an `options` entry that sets its ini or Unity value (below) |
+| "... is missing. This handler starts the game through it" | The handler starts a launcher (`ExecutableToLaunch` or `LauncherExe`), often from a co-op mod, and it is not there | Install the mod the handler's notes ask for, or put its files where the message says |
 | A dll from the handler does not load | It needs a Windows-only feature | Check "Not supported yet" in `inspect`; report it |
 | Controller moves both players | The game reads every controller | Report it with the game's name; each player should only see their own |
 
@@ -112,6 +113,14 @@ When the add-on is not enough, change the handler's JavaScript:
    by itself. Otherwise the two compete and the one with the higher version wins.
 4. Edit `handler.js` in the copy. Run `big-picture-coop inspect <game>` and `play <game> --dry-run -v`
    after every change.
+
+The game folder a handler sees (`Context.RootInstallFolder`, and the root of each player's copy) is the folder
+its `ExecutableName` is in, without `BinariesFolder`, as in Nucleus. That can be a folder inside the Steam
+install: `ELDEN RING/Game`, for example.
+
+XML settings files (`Context.ChangeXmlNodeInnerTextValue`, `ChangeXmlAttributeValue`, `ChangeXmlNodeValue`): a
+player who has no such file yet gets a copy of the one from the user's normal game (its Proton folder in Steam).
+If there is none either, these settings are skipped, with a note, until the game has made the file.
 
 What a handler can do here: set the `Game.*` settings that `inspect` lists, and in `Game.Play` use the
 `Context` functions (file copies, ini and registry edits, text replacement in files). Big Picture Co-Op

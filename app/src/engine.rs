@@ -6,6 +6,7 @@
 //! handler can never change the real game install or anything else on the system.
 
 use crate::fsguard::Guard;
+use crate::xml::{self, Change};
 use rquickjs::{Context, Ctx, Exception, Function, Runtime};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -165,6 +166,52 @@ fn host_op(st: &mut HostState, op: &str, a: &Value) -> Result<String, String> {
             st.guard.prepare_write(&dst)?;
             std::fs::write(&dst, &data).map_err(|e| format!("PatchFile {}: {e}", dst.display()))?;
             st.writes.push(format!("patched {} ({n} place(s))", dst.display()));
+            ok
+        }
+        "xml" => {
+            // Returns a note for the user when nothing could be changed; the game then keeps its own values.
+            let (path, own) = (PathBuf::from(arg_str(a, 0)), PathBuf::from(arg_str(a, 1)));
+            let (xpath, value) = (arg_str(a, 2), arg_str(a, 5));
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let note = |t: String| Ok(serde_json::to_string(&t).unwrap());
+            if !path.is_file() {
+                if !own.is_file() {
+                    return note(format!(
+                        "{name} is not there yet, so the handler's settings in it are skipped this time. The game makes it \
+                         the first time it runs."
+                    ));
+                }
+                // As Nucleus does: a new player starts with the settings of the user's own game.
+                st.guard.prepare_write(&path)?;
+                let data = std::fs::read(&own).map_err(|e| format!("{}: {e}", own.display()))?;
+                std::fs::write(&path, data).map_err(|e| format!("write {}: {e}", path.display()))?;
+                st.writes.push(format!("copied {} -> {}", own.display(), path.display()));
+            }
+            let kind = arg_str(a, 3);
+            let attribute = arg_str(a, 4);
+            let what = match kind.as_str() {
+                "attribute" => Change::Attribute(&attribute),
+                "value" => Change::Value,
+                _ => Change::InnerText,
+            };
+            let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let (new, n) = match xml::change(&data, &xpath, what, &value) {
+                Ok(r) => r,
+                Err(e) => return note(format!("{name} is left as it is: {e}")),
+            };
+            if n == 0 {
+                return note(format!("{name} has no setting {xpath}{}", if attribute.is_empty() { String::new() } else { format!(" {attribute}") }));
+            }
+            if new != data {
+                st.guard.prepare_write(&path)?;
+                // Some handlers and players write-protect this file.
+                if let Ok(m) = std::fs::metadata(&path) {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(m.permissions().mode() | 0o200)).ok();
+                }
+                std::fs::write(&path, new).map_err(|e| format!("write {}: {e}", path.display()))?;
+                st.writes.push(format!("set {xpath} to {value} in {}", path.display()));
+            }
             ok
         }
         _ => Err(format!("unknown host operation {op}")),
