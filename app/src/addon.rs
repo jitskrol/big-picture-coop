@@ -29,6 +29,18 @@ pub struct Addon {
     /// link that would change the real install.
     pub copy: Vec<String>,
     pub widescreen: Option<Widescreen>,
+    /// Changes to the text files of a program the handler starts (programs.rs), in the player's copy.
+    pub program_files: Vec<TextEdit>,
+}
+
+/// In every line of a text file: what is between `after` and `until` becomes `value`. Lines without both
+/// stay. `{lan_ip}` in the value is this computer's own network address.
+#[derive(Clone, Debug)]
+pub struct TextEdit {
+    pub file: String,
+    pub after: String,
+    pub until: String,
+    pub value: String,
 }
 
 /// A game locked to 16:9: that number in one of its files becomes the shape of the player's area.
@@ -82,7 +94,14 @@ fn parse(v: &Value) -> Addon {
             option: w["option"].as_object().and_then(|o| o.iter().next()).map(|(k, v)| (k.clone(), text(v))),
         }
     });
-    Addon { tip: v["tip"].as_str().map(String::from), options, copy, widescreen }
+    let program_files = v["program_files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| TextEdit { file: text(&e["file"]), after: text(&e["after"]), until: text(&e["until"]), value: text(&e["value"]) })
+        .filter(|e| !e.file.is_empty() && !e.after.is_empty())
+        .collect();
+    Addon { tip: v["tip"].as_str().map(String::from), options, copy, widescreen, program_files }
 }
 
 /// The add-on for a Steam app. Your own handlers folder (~/.local/share/big-picture-coop/handlers)
@@ -102,6 +121,47 @@ pub fn load(appid: &str) -> Addon {
         }
     }
     Addon::default()
+}
+
+/// This computer's address on the local network, the one its internet traffic leaves from;
+/// 127.0.0.1 without a network.
+fn lan_ip() -> String {
+    // Connecting a UDP socket sends nothing; it only picks the route (192.0.2.1 is a documentation address).
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr()))
+        .map(|a| a.ip())
+        .ok()
+        .filter(|ip| !ip.is_unspecified())
+        .map_or("127.0.0.1".into(), |ip| ip.to_string())
+}
+
+impl TextEdit {
+    /// Change the file in `dir`, a folder of the player's. Returns a line for the log.
+    pub fn apply(&self, dir: &Path) -> Result<Option<String>, String> {
+        let value = self.value.replace("{lan_ip}", &lan_ip());
+        let Some(path) = find(dir, &self.file)?.pop() else { return Ok(None) };
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        let old = std::fs::read_to_string(&path).map_err(err)?;
+        let (new, n) = self.change(&old, &value);
+        if new != old {
+            std::fs::write(&path, new).map_err(err)?;
+        }
+        Ok(Some(format!("{}: {n} place(s) set to {value}", self.file)))
+    }
+
+    fn change(&self, old: &str, value: &str) -> (String, usize) {
+        let mut n = 0;
+        let one = |line: &str| {
+            let body = line.trim_end_matches(['\r', '\n']);
+            let from = body.find(&self.after)? + self.after.len();
+            let to = if self.until.is_empty() { body.len() } else { from + body[from..].find(&self.until)? };
+            n += 1;
+            Some(format!("{}{value}{}", &line[..from], &line[to..]))
+        };
+        let mut one = one;
+        let new = old.split_inclusive('\n').map(|l| one(l).unwrap_or_else(|| l.to_string())).collect();
+        (new, n)
+    }
 }
 
 impl Widescreen {
@@ -235,6 +295,18 @@ mod tests {
         assert_eq!((hits, name.as_str()), (vec![keys[0], keys[3]], "GuiScale_h1"));
         assert_eq!(data, "hex(4):00,00,00,60,66,66,f2,3f");
         assert!(o.unity_float("117", &keys).is_none());
+    }
+
+    #[test]
+    fn text_edit_between_two_marks() {
+        let v = serde_json::json!({"program_files": [{"file": "config.yml", "after": "address: ", "until": ":", "value": "{lan_ip}"}, {"file": ""}]});
+        let e = parse(&v).program_files;
+        assert_eq!(e.len(), 1);
+        let old = "- port: 5058\r\n  external_address: 26.1.2.3:5058\r\n      address: 26.1.2.3:4533\n  address: 0.0.0.0\nlast address: a:1";
+        let new = "- port: 5058\r\n  external_address: 10.0.0.5:5058\r\n      address: 10.0.0.5:4533\n  address: 0.0.0.0\nlast address: 10.0.0.5:1";
+        assert_eq!(e[0].change(old, "10.0.0.5"), (new.to_string(), 3));
+        assert_eq!(e[0].change(new, "10.0.0.5"), (new.to_string(), 3));
+        assert!(lan_ip().parse::<std::net::Ipv4Addr>().is_ok());
     }
 
     #[test]

@@ -13,6 +13,7 @@ mod layout;
 mod osk;
 mod padinput;
 mod pads;
+mod programs;
 mod sdl;
 mod steam;
 mod ui;
@@ -226,7 +227,7 @@ fn inspect(h: &handler::Handler) -> Result<(), String> {
     }
     let bins = h.shipped_binaries();
     if !bins.is_empty() {
-        println!("Ships {} file(s) that run inside the game (asked before the first launch):", bins.len());
+        println!("Ships {} file(s) that run with the game (asked before the first launch):", bins.len());
         for b in bins {
             println!("  {}", b.strip_prefix(&h.script_folder).unwrap_or(&b).display());
         }

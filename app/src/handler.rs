@@ -252,7 +252,7 @@ impl Handler {
         }
     }
 
-    /// Files the handler ships that run inside the game on Windows (dlls and the like).
+    /// Files the handler ships that run on Windows, inside the game (dlls) or next to it (programs).
     pub fn shipped_binaries(&self) -> Vec<PathBuf> {
         let mut out = vec![];
         fn walk(d: &Path, out: &mut Vec<PathBuf>) {
@@ -308,12 +308,12 @@ impl Handler {
             return Ok(());
         }
         let bins = self.shipped_binaries();
-        println!("This handler ships files that run inside the game (from the Nucleus hub, not checked by big-picture-coop):");
+        println!("This handler ships files that run with the game (from the Nucleus hub, not checked by big-picture-coop):");
         for b in &bins {
             let size = std::fs::metadata(b).map(|m| m.len()).unwrap_or(0);
             println!("  {}  ({} KB)", b.strip_prefix(&self.script_folder).unwrap_or(b).display(), size / 1024);
         }
-        println!("They only go into the players' own game copies, never into your real install.");
+        println!("They only go into the players' own folders, never into your real install.");
         let ok = if yes {
             true
         } else if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {

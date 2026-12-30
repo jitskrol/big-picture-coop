@@ -136,7 +136,7 @@ const TABLE: &[(&str, Status, &str)] = &[
     ("PauseBetweenProcessGrab", Status::NotNeeded, "Nucleus process tracking"),
     ("PauseBetweenContextAndLaunch", Status::Mapped, "wait after Play() before starting"),
     ("ForceProcessPick", Status::NotNeeded, "Nucleus process tracking"),
-    ("KillProcessesOnClose", Status::NotNeeded, "each player's processes are stopped together"),
+    ("KillProcessesOnClose", Status::NotNeeded, "each player's processes and the programs the handler started are stopped together"),
     // Launch flow
     ("LauncherExe", Status::Mapped, "started in place of the game, which it then starts"),
     ("LauncherExeIgnoreFileCheck", Status::NotNeeded, "the launcher is looked for when the player's files are ready"),

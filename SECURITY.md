@@ -17,7 +17,7 @@ that it runs code that does not come from this project:
   may write, copy to or delete only inside the players' own folders (`~/.local/share/big-picture-coop/games/...`);
   paths that lead elsewhere, also through symlinks or `..`, are refused. Packages are unpacked without
   symlinks and without paths outside their folder.
-- **Windows files that a handler ships** (dlls) run inside the game. big-picture-coop lists them and asks once
+- **Windows files that a handler ships** (dlls, sometimes a program such as a small server) run with the game. big-picture-coop lists them and asks once
   before the first launch. They come from the handler's author, not from this project. Only accept
   handlers you trust.
 - **The Goldberg Steam emulator** (gbe_fork) is not included. You download it yourself.

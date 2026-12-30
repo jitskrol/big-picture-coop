@@ -76,6 +76,7 @@ log files inside the player's prefix (`games/<game>/pN/pfx/pfx/drive_c/users/ste
 | Text or menus far too small on a TV | The game's own UI scale is too small | Add an `options` entry that sets its ini or Unity value (below) |
 | "... is missing. This handler starts the game through it" | The handler starts a launcher (`ExecutableToLaunch` or `LauncherExe`), often from a co-op mod, and it is not there | Install the mod the handler's notes ask for, or put its files where the message says |
 | A dll from the handler does not load | It needs a Windows-only feature | Check "Not supported yet" in `inspect`; report it |
+| "Couldn't connect to any LuxonServer", or players cannot connect in a Photon game | The handler's own server did not start, or its config has another computer's address | Look for `handler program` and `Warning` in `launcher.log`, then `games/<game>/p1/programs/<program>-log.txt`; set the address with `program_files` in an add-on (`handlers/peak.json`) |
 | Controller moves both players | The game reads every controller | Report it with the game's name; each player should only see their own |
 
 ## Fixing with a Linux add-on (no code)
@@ -100,7 +101,7 @@ Steam app id, cannot run code, and only changes files inside the players' own fo
     }
 
 All fields are described in [handlers/README.md](handlers/README.md). The ones in this repository
-(`handlers/*.json`) are working examples for Don't Starve Together, Hollow Knight, Valheim and Windrose.
+(`handlers/*.json`) are working examples for Don't Starve Together, Hollow Knight, PEAK, Valheim and Windrose.
 
 ## Fixing the handler itself
 
@@ -122,9 +123,15 @@ XML settings files (`Context.ChangeXmlNodeInnerTextValue`, `ChangeXmlAttributeVa
 player who has no such file yet gets a copy of the one from the user's normal game (its Proton folder in Steam).
 If there is none either, these settings are skipped, with a note, until the game has made the file.
 
+Programs a handler starts (`Context.RunAdditionalFiles`), such as a small server: they start right before the game
+of the player they are for (`1|`, `2|`, ...; `all|` for everyone; without it player 1) and stop when the game
+stops. They run from a copy in `games/<game>/pN/programs/`, with Proton prefix `pfx` there and one log per
+program. Only `.exe` programs without a window of their own, from the handler's files or the player's folder;
+others are skipped with a warning. Administrator rights and questions in between are skipped too.
+
 What a handler can do here: set the `Game.*` settings that `inspect` lists, and in `Game.Play` use the
 `Context` functions (file copies, ini and registry edits, text replacement in files). Big Picture Co-Op
-runs it in a JavaScript engine without network or program starts, and only allows writes inside the
+runs it in a JavaScript engine without network, only starts the programs described above, and only allows writes inside the
 player's own folders, so a mistake cannot damage your real game.
 
 ## Notes for coding agents

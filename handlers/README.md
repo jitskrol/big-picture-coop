@@ -17,7 +17,7 @@ The `.json` files add what big-picture-coop knows about a game on top of its Nuc
 before playing, and extra options for the game options screen. One file per game, found by Steam app
 id; one in `~/.local/share/big-picture-coop/handlers/` replaces the one that comes with the program. They cannot run code: an option changes a key in one of the game's own ini files or a
 Unity setting inside the players' folders, or adds launch arguments, and `widescreen` changes one number
-in the players' own copy of a game file. Example: `dont-starve-together.json`.
+in the players' own copy of a game file. `program_files` changes text files of a program that the handler starts. Example: `dont-starve-together.json`.
 
 | Field | Meaning |
 |---|---|
@@ -25,6 +25,7 @@ in the players' own copy of a game file. Example: `dont-starve-together.json`.
 | `tip` | Shown on the game's page |
 | `copy` | Files of the game (path or name) every player gets a copy of, because the game writes to them |
 | `widescreen` | For a game locked to 16:9: in each player's copy of `file`, that number (as a 4-byte float) becomes the shape of the player's area. Only for areas wider than 16:9. `unless`: bytes (hex) that mark a game version to leave alone. `option`: only with this value of the handler's own option, such as `{"Pillar": "Yes"}`. Example: `hollow-knight.json` |
+| `program_files` | For a program the handler starts (`Context.RunAdditionalFiles`): in the player's copy of `file` (next to the program), on every line with both, what is between `after` and `until` becomes `value`. Without `until`: up to the end of the line. `{lan_ip}` is this device's own network address (127.0.0.1 without a network). Example: `peak.json` |
 | `options[].key` | Name for the command line: `--set key=value` |
 | `options[].label`, `help` | Shown in the options screen |
 | `options[].min`, `max`, `step`, `start` | A whole number; `start` is the first value when it is switched on |

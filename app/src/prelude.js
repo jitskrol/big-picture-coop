@@ -208,6 +208,24 @@ function __xml(p, path, xpath, kind, attribute, value) {
   return !note;
 }
 
+// Context.RunAdditionalFiles. Nucleus has three forms of it:
+//   (files, changeWorkingDir, seconds)
+//   (files, changeWorkingDir, seconds, runAsAdmin, promptBetween)
+//   (files, changeWorkingDir, customText, seconds, showFilePath, runAsAdmin, promptBetween, confirm)
+function __runFiles(p, files, changeDir, a) {
+  var note = function (t) { t = "RunAdditionalFiles: " + t; if (__rec.notes.indexOf(t) < 0) __rec.notes.push(t); };
+  var long = typeof a[0] === "string";
+  var seconds = Number(long ? a[1] : a[0]) || 0, admin = long ? a[3] : a[1], prompt = long ? a[4] || a[5] : a[2];
+  if (admin) note("programs run without administrator rights");
+  if (prompt) note("the handler's questions between programs are skipped");
+  if (changeDir) note("programs run in their own folder, not in Nucleus' AdditionalFiles");
+  Array.prototype.forEach.call(typeof files === "string" ? [files] : files, function (f) {
+    var file = __call("program", [p.PlayerID, String(f)]);
+    if (file && file.problem) note(file.problem);
+    else if (file) __call("start", [__lx(file), Math.max(0, Math.round(seconds))]);
+  });
+}
+
 // ---- Context: one per player, like Nucleus' GenericContext ------------------------------------
 function __makeContext(p) {
   var used = function (name) { __rec.contextUsed[name] = true; };
@@ -296,6 +314,9 @@ function __makeContext(p) {
       var crlf = __hasCRLF(text), lines = __splitLines(text);
       if (n >= 1 && n <= lines.length) lines.splice(n - 1, 1);
       __call("write", [__lx(path), lines.join(crlf ? "\r\n" : "\n") + (crlf ? "\r\n" : "\n")]);
+    },
+    RunAdditionalFiles: function (files, changeDir) {
+      __runFiles(p, files, changeDir, Array.prototype.slice.call(arguments, 2));
     },
     CopyFolder: function (src, dst) { __call("copydir", [__lx(src), __lx(dst)]); },
     CopyScriptFolder: function (dst) { __call("copydir", [__lx(p.ScriptFolder), __lx(dst)]); },

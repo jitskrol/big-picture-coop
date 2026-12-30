@@ -10,6 +10,7 @@ use crate::instance;
 use crate::layout;
 use crate::osk::{Place, Room};
 use crate::pads::{self, Pad};
+use crate::programs::{self, Program};
 use crate::steam;
 use crate::vpad;
 use serde_json::{json, Value};
@@ -389,6 +390,8 @@ struct PlayerPlan {
     args: Vec<String>,
     /// WINEDLLOVERRIDES entries (dll names to load native-first).
     dll_overrides: Vec<String>,
+    /// Programs of the handler that start before this player's game.
+    programs: Vec<Program>,
 }
 
 /// The Steam game a handler is for.
@@ -734,15 +737,16 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
             st.reg.clear();
             st.writes.clear();
             st.written.clear();
+            st.programs.clear();
         }
         h.engine.set_player(&ctx_players[i], &all_ctx)?;
         if h.engine.has_play() {
             h.engine.eval("Game.Play();", "Game.Play").map_err(|e| format!("player {n}: {e}"))?;
         }
         let out = h.engine.eval_json("__contextOut()")?;
-        let (reg, writes, written) = {
+        let (reg, writes, written, wanted) = {
             let st = h.engine.state.borrow();
-            (st.reg.clone(), st.writes.clone(), st.written.clone())
+            (st.reg.clone(), st.writes.clone(), st.written.clone(), st.programs.clone())
         };
         // DLLs the handler puts into the game (proxy dlls such as winmm.dll or version.dll) load on
         // Windows because they sit next to the game; Wine prefers its own builtin ones unless told.
@@ -759,6 +763,17 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
         }
         for wl in &writes {
             println!("  handler {wl}");
+        }
+        let mut programs = vec![];
+        for r in &wanted {
+            match programs::prepare(r, h.files_folder(), &pdir, &addon.program_files) {
+                Ok((p, lines)) => {
+                    println!("  handler program {}, starts before this player's game", p.exe.display());
+                    lines.iter().for_each(|l| println!("    {l}"));
+                    programs.push(p);
+                }
+                Err(e) => println!("  Warning: handler program {e}"),
+            }
         }
         if let Some(w) = &addon.widescreen {
             let c = &ctx_players[i];
@@ -852,7 +867,7 @@ pub fn play(h: &Handler, o: &Opts) -> Result<(), String> {
         }
         args.extend(extra);
         args.extend(split_args(&o.args));
-        plans.push(PlayerPlan { n, dir: pdir, rect: rects[i].0, keyboard: Room::new(o.keyboard_place, i, &rects, &monitors), pad: chosen[i].clone(), launcher: launcher.is_some(), exe: launcher.unwrap_or(exe), args, dll_overrides: overrides });
+        plans.push(PlayerPlan { n, dir: pdir, rect: rects[i].0, keyboard: Room::new(o.keyboard_place, i, &rects, &monitors), pad: chosen[i].clone(), launcher: launcher.is_some(), exe: launcher.unwrap_or(exe), args, dll_overrides: overrides, programs });
     }
 
     // What the handler asked for, and what big-picture-coop did with it.
@@ -922,12 +937,30 @@ fn start_xephyr(p: &PlayerPlan) -> Result<(Child, String), String> {
 /// Stop every Wine process of the players' prefixes (also leftovers of an earlier run).
 fn stop_wine(proton: &Path, plans: &[PlayerPlan]) {
     for p in plans {
+        programs::stop_leftovers(&proton.join("files/bin/wineserver"), &p.dir.join("programs/pfx"));
         let _ = command(proton.join("files/bin/wineserver"))
             .arg("-k")
             .env("WINEPREFIX", p.dir.join("pfx/pfx"))
             .stderr(Stdio::null())
             .status();
     }
+}
+
+/// bwrap arguments: the whole system visible, but /dev is a new one with only `nodes`. `offline`: an empty
+/// resolv.conf, so there is no DNS.
+fn sandbox(nodes: &[String], offline: Option<&Path>) -> Vec<String> {
+    let mut b: Vec<String> = ["--dev-bind", "/", "/", "--dev", "/dev"].iter().map(|s| s.to_string()).collect();
+    for n in nodes {
+        b.extend(["--dev-bind-try".into(), format!("/dev/{n}"), format!("/dev/{n}")]);
+    }
+    if let Some(resolv) = offline {
+        b.extend(["--ro-bind".into(), resolv.to_string_lossy().into_owned(), "/etc/resolv.conf".into()]);
+        // SteamOS also resolves through systemd-resolved's socket.
+        if Path::new("/run/systemd/resolve/io.systemd.Resolve").exists() {
+            b.extend(["--ro-bind".into(), "/dev/null".into(), "/run/systemd/resolve/io.systemd.Resolve".into()]);
+        }
+    }
+    b
 }
 
 /// What games get in their own /dev besides the basics: graphics, sound, shared memory.
@@ -998,11 +1031,10 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
     let pause_ctx = g["PauseBetweenContextAndLaunch"].as_u64().unwrap_or(0);
     let mut kids: Vec<(usize, Child)> = vec![];
     let mut servers: Vec<Child> = vec![];
+    let mut helpers = programs::Running::new(proton);
     let devices = sandbox_devices();
     for (p, pad) in plans.iter().zip(&shown) {
-        // Sandbox: whole system visible, but /dev is a new one with only what games need. Of the
-        // controllers it has this player's only, also when others are connected later.
-        let mut b: Vec<String> = ["--dev-bind", "/", "/", "--dev", "/dev"].iter().map(|s| s.to_string()).collect();
+        // Of the controllers the sandbox has this player's only, also when others are connected later.
         let mut nodes = devices.clone();
         if let Some(pad) = pad {
             nodes.extend([format!("input/{}", pad.event), format!("input/{}", pad.js)]);
@@ -1014,16 +1046,7 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
                 nodes.extend(pads::hidraw_for(&pad.event));
             }
         }
-        for n in nodes {
-            b.extend(["--dev-bind-try".into(), format!("/dev/{n}"), format!("/dev/{n}")]);
-        }
-        if offline {
-            // No DNS inside the sandbox; SteamOS also resolves through systemd-resolved's socket.
-            b.extend(["--ro-bind".into(), resolv.to_string_lossy().into_owned(), "/etc/resolv.conf".into()]);
-            if Path::new("/run/systemd/resolve/io.systemd.Resolve").exists() {
-                b.extend(["--ro-bind".into(), "/dev/null".into(), "/run/systemd/resolve/io.systemd.Resolve".into()]);
-            }
-        }
+        let mut b = sandbox(&nodes, offline.then_some(resolv.as_path()));
         b.extend(["--chdir".into(), p.exe.parent().unwrap().to_string_lossy().into_owned()]);
 
         let mut game: Vec<String> = vec![];
@@ -1104,7 +1127,13 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
             println!("  {} {}", prog, argv.iter().map(|a| if a.contains(' ') { format!("'{a}'") } else { a.clone() }).collect::<Vec<_>>().join(" "));
         }
         if o.dry_run {
+            p.programs.iter().for_each(|r| println!("  first: {} (its own Proton prefix)", r.exe.display()));
             continue;
+        }
+        let starter = programs::Starter { proton, steam_root: root, sandbox: sandbox(&devices, offline.then_some(resolv.as_path())) };
+        starter.start(&p.programs, &mut helpers);
+        if STOP.load(Ordering::SeqCst) {
+            break;
         }
         if pause_ctx > 0 {
             std::thread::sleep(Duration::from_secs(pause_ctx));
@@ -1190,10 +1219,12 @@ fn run(o: &Opts, plans: &[PlayerPlan], root: &Path, proton: &Path, appid: &str, 
         if running == 0 {
             break;
         }
+        helpers.check();
         std::thread::sleep(Duration::from_millis(300));
     }
     println!();
     println!("Stopping all players...");
+    drop(helpers);
     // Wine first: its helper processes (winedevice.exe, ...) are not all in the players' groups.
     stop_wine(proton, plans);
     for (_, k) in &kids {

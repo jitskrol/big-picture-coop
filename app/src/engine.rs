@@ -6,6 +6,7 @@
 //! handler can never change the real game install or anything else on the system.
 
 use crate::fsguard::Guard;
+use crate::programs::{self, Request};
 use crate::xml::{self, Change};
 use rquickjs::{Context, Ctx, Exception, Function, Runtime};
 use serde_json::Value;
@@ -32,6 +33,8 @@ pub struct HostState {
     pub writes: Vec<String>,
     /// Files the handler created or replaced (for DLL overrides).
     pub written: Vec<PathBuf>,
+    /// Programs the handler wants started for this player (Context.RunAdditionalFiles).
+    pub programs: Vec<Request>,
     pub verbose: bool,
 }
 
@@ -152,6 +155,18 @@ fn host_op(st: &mut HostState, op: &str, a: &Value) -> Result<String, String> {
                 value: arg_str(a, 3),
                 kind: arg_str(a, 4),
             });
+            ok
+        }
+        "program" => {
+            // Only written down: the programs start right before this player's game.
+            let n = a[0].as_u64().unwrap_or(0) as usize + 1;
+            Ok(match programs::for_player(&arg_str(a, 1), n) {
+                Ok(file) => serde_json::to_string(&file).unwrap(),
+                Err(e) => serde_json::to_string(&serde_json::json!({ "problem": e })).unwrap(),
+            })
+        }
+        "start" => {
+            st.programs.push(Request { path: PathBuf::from(arg_str(a, 0)), pause: a[1].as_u64().unwrap_or(0) });
             ok
         }
         "floatbytes" => {

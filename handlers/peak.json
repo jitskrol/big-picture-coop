@@ -1,0 +1,8 @@
+{
+  "steam_app": "3527290",
+  "name": "PEAK",
+  "tip": "The players connect through a small server that comes with the handler and starts by itself. Player 1 hosts a game and uses the invite kiosk; the others join by themselves.",
+  "program_files": [
+    { "file": "config.yml", "after": "address: ", "until": ":", "value": "{lan_ip}" }
+  ]
+}

@@ -1368,7 +1368,7 @@ impl Ui {
             Some(Modal::Approve) => {
                 let h = &self.games[self.sel].h;
                 let files = h.shipped_binaries();
-                let mut body = String::from("This handler comes with its own files that run inside the game. They are from the Nucleus hub and not checked by big-picture-coop:\n");
+                let mut body = String::from("This handler comes with its own files that run with the game. They are from the Nucleus hub and not checked by big-picture-coop:\n");
                 for f in files.iter().take(8) {
                     body.push_str(&format!("    {}\n", f.strip_prefix(&h.script_folder).unwrap_or(f).display()));
                 }
