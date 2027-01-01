@@ -16,8 +16,10 @@ from [hub.splitscreen.me](https://hub.splitscreen.me), though results will vary 
 This project is inspired by Nucleus Coop and similar projects like [PartyDeck](https://github.com/partydeck/partydeck),
 which you might also want to check out. 
 
-**Status: early test version.** Tested with Don't Starve Together, Valheim, Windrose and Left 4 Dead 2 on a
-Steam Deck (Game Mode) and a Wayland and X11 desktop (Zorin OS, GNOME).
+**Status: feature complete beta** Verified games: Don't Starve Together (with handler add-on for UI scaling), Valheim (with handler add-on for UI scaling), 
+Windrose, Left 4 Dead 2, Peak, RV There Yet, Hollow Knight (with KHMP or HollowConnect mod), Factorio, Elden Ring (with Seamless Coop mod). Tested more games? Let me know!
+
+Tested on Steam Deck and a Wayland and X11 desktop (Zorin OS, GNOME).
 
 ## How it works
 Like similar projects, Big Picture Co-Op uses the Goldberg emulator to emulate multiple instances of Steam that communicate via LAN. Supported games
