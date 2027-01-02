@@ -16,22 +16,24 @@ from [hub.splitscreen.me](https://hub.splitscreen.me), though results will vary 
 This project is inspired by Nucleus Coop and similar projects like [PartyDeck](https://github.com/partydeck/partydeck),
 which you might also want to check out. 
 
-**Status: feature complete beta** Verified games: Don't Starve Together (with handler add-on for UI scaling), Valheim (with handler add-on for UI scaling), 
-Windrose, Left 4 Dead 2, Peak, RV There Yet, Hollow Knight (with KHMP or HollowConnect mod), Factorio, Elden Ring (with Seamless Coop mod). Tested more games? Let me know!
+**Status: mostly feature complete, still testing various games** 
+
+Verified games: Don't Starve Together (with handler add-on for UI scaling), Valheim (with handler add-on for UI scaling), 
+Windrose, Left 4 Dead 2, Peak, RV There Yet, Hollow Knight (with KHMP or HollowConnect mod), Factorio, Elden Ring (with Seamless Coop mod). Tested something else? Let me know!
 
 Tested on Steam Deck and a Wayland and X11 desktop (Zorin OS, GNOME).
 
 ## How it works
 Like similar projects, Big Picture Co-Op uses the Goldberg emulator to emulate multiple instances of Steam that communicate via LAN. Supported games
 must be installed through Steam and need a handler from [hub.splitscreen.me](https://hub.splitscreen.me) (a `.nc` file). Once this handler is 
-copied to the correct folder and the game is installed BPCO can be opened from Big Picture Mode and the game (with artwork) should show up. 
+copied to the installation folder (default: home/local/share/big-picture-coop/handlers) and the game is installed on Steam BPCO can be opened from 
+Big Picture Mode and the game (with artwork) should show up. For streaming, see instructions below. 
 
 It is primarily intended to be used for docked Steam Decks and Machines, but all modern (2022+) Linux distros should work. 
 They will need `python3` and `bwrap` (bubblewrap). On a desktop Linux (X11 or Wayland) also `Xephyr` (package `xserver-xephyr` 
 on Debian/Ubuntu, `xorg-x11-server-Xephyr` on Fedora, `xorg-server-xephyr` on Arch).
 
 ## Install
-
 Download `big-picture-coop-VERSION-x86_64.tar.gz` and `SHA256SUMS` from the
 [latest release](../../releases/latest). On the Steam Deck, do this in Desktop Mode.
 
@@ -43,12 +45,12 @@ Download `big-picture-coop-VERSION-x86_64.tar.gz` and `SHA256SUMS` from the
     ./install.sh
 
 Or open the file explorer (Dolphin in SteamOS), extract the package, and double-click `install.sh` (choose "Execute" or "Run"). The installer will copy the program 
-to your selected folder, and asks to add it to Steam as a "non-Steam game" with (rudimentary) artwork. The Goldberg emulator isn't included in
+to your selected folder, and asks to add it to Steam as a "non-Steam game" with (hand drawn) artwork. The Goldberg emulator isn't included in
 this program, but the installer can fetch it for you from [gbe_fork](https://github.com/Detanup01/gbe_fork)'s GitHub page. For security 
 the installer will check it against a fixed SHA-256 checksum. You can also do this manually from [gbe_fork release 2026_09_27](https://github.com/Detanup01/gbe_fork/releases/tag/release-2026_09_27) and copy them in the folder yourself. 
 
 ### Option 2: manual install
-
+**A) Through the terminal**
 1. Check the download and unpack it:
 
        sha256sum -c SHA256SUMS
@@ -72,9 +74,13 @@ the installer will check it against a fixed SHA-256 checksum. You can also do th
    and copy the two dlls:
 
        cp release/regular/x64/steam_api64.dll release/regular/x86/steam_api.dll ~/.local/share/big-picture-coop/goldberg/
+**B) Through file explorer (like in Windows)**
+1. Go to your downloads folder, and extract the download to a folder (like home/.local/share/big-picture-coop). If you can't see .local, check "see hidden files".
+2. Download the Goldberg emulator from this page: [gbe_fork release 2026_09_27](https://github.com/Detanup01/gbe_fork/releases/tag/release-2026_09_27). You should get two .DLLs called steamAPI.dll and steamAPI64.dll. Extract both to the goldberg folder in your installation directory. 
 
+**In both cases**
 4. Add it to Steam: Games > Add a Non-Steam Game to My Library > Browse. Set the file type to
-   "All files", pick `~/.local/share/big-picture-coop/app/big-picture-coop.sh`, then Add Selected Programs.
+   "All files", pick `~/.local/share/big-picture-coop/app/big-picture-coop.sh` (or the folder you selected), then Add Selected Programs.
    Rename the shortcut to "Big Picture Co-Op" in its Properties if you like.
    (Hidden folders such as `.local`: right-click in the file picker > Show Hidden Files, or Ctrl+H.)
 
@@ -94,21 +100,23 @@ the installer will check it against a fixed SHA-256 checksum. You can also do th
 To update, install the new version the same way; your handlers, settings and saves stay.
 
 To remove it, run `uninstall.sh` in the program folder or double-click it. It removes the program and its menu entry, and with Steam
-closed (it offers to close it) also the Steam shortcut and its artwork. Your handlers, settings and the
+closed also the Steam shortcut and its artwork. Your handlers, settings and the
 players' saves stay unless you choose to delete them too (`--all` in a terminal).
 
 By hand: remove the shortcut in Steam (right-click > Manage > Remove non-Steam game from your library), then
 
     rm -rf ~/.local/share/big-picture-coop/app ~/.local/share/applications/big-picture-coop.desktop
 
-and, to delete your handlers, settings and every player's saves too (not in Steam Cloud, cannot be
-undone): `rm -rf ~/.local/share/big-picture-coop`.
+and, to delete your handlers, settings and every player's saves too: `rm -rf ~/.local/share/big-picture-coop`, or do so manually via file explorer. THIS CANNOT BE UNDONE!
 
 ## Adding games
 Check [hub.splitscreen.me](https://hub.splitscreen.me) or the Handlers folder in this repo for a list of supported games. Download the handler and copy it to 
-`~/.local/share/big-picture-coop/handlers/` (handlers in the program folder are removed when you uninstall). Read the instructions if additional files are required. These go in `handlers/<handler-name>/<game-id>/`, where the game ID is usually the game's name; the game's page in the menu shows the exact folder (Read more > Handler files). 
+`~/.local/share/big-picture-coop/handlers/` (handlers in the program folder are removed when you uninstall). Read the instructions if additional files are required. These go in `handlers/<handler-name>/<game-id>/`, where the game ID is usually the game's name; the game's page in the menu shows the exact folder (Read more > Handler files).
 
-Then download the game through steam. It should now turn up when you next launch BPCO. 
+Many Nucleus handlers will work out of the box, but some titles require additional tweaking to run on Linux. In the Handlers folder on this repo there are add-ons that you can copy in the handler folder 
+besides the Nucleus handler. 
+
+Then download the game through steam. Use compatibility > force compatibility > a recent Proton version to force Steam to download the Windows version of the game. It should now turn up when you next launch BPCO. I will list games that are verified to work on at least one machine in the header of this README. Let me know if you verify a different game. Also let me know if something doesn't work - I can't make any guarantees, especially for game that require mods to even support co-op, but it may be possible that a future update will support them. 
 
 ## Playing
 
